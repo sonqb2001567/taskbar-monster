@@ -1,0 +1,69 @@
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+#define TM_NATIVE
+#endif
+using UnityEngine;
+
+namespace TaskbarMonster.Platform
+{
+    /// <summary>
+    /// Chuột toàn cục. Đọc được cả khi cửa sổ game không có focus hoặc đang click xuyên qua,
+    /// nên không dùng Input Manager / Input System của Unity (chúng chỉ nhận khi cửa sổ có focus).
+    /// Toạ độ theo kiểu Unity: pixel, gốc (0,0) ở góc dưới-trái của dải.
+    /// </summary>
+    [DefaultExecutionOrder(-100)]
+    public class InputBridge : MonoBehaviour
+    {
+        public static Vector2 Position { get; private set; }
+        public static bool Held { get; private set; }
+        public static bool Down { get; private set; }
+        public static bool Up { get; private set; }
+
+        void Update()
+        {
+            bool held = ReadButton(out Vector2 pos);
+            Position = pos;
+            Down = held && !Held;
+            Up = !held && Held;
+            Held = held;
+        }
+
+#if TM_NATIVE
+        static bool ReadButton(out Vector2 pos)
+        {
+            pos = new Vector2(-9999f, -9999f);
+            var hwnd = WindowService.Hwnd;
+            if (hwnd != System.IntPtr.Zero
+                && Win32.GetCursorPos(out var p)
+                && Win32.ScreenToClient(hwnd, ref p)
+                && Win32.GetClientRect(hwnd, out var rc)
+                && rc.Width > 0 && rc.Height > 0)
+            {
+                // Quy đổi pixel cửa sổ -> pixel Unity (khác nhau nếu Windows đang scale DPI)
+                float sx = Screen.width / (float)rc.Width;
+                float sy = Screen.height / (float)rc.Height;
+                pos = new Vector2(p.X * sx, (rc.Height - p.Y) * sy);
+            }
+            return Win32.IsKeyDown(Win32.VK_LBUTTON);
+        }
+#else
+        // Trong Editor: dùng sự kiện IMGUI của Game view, chỉ để thử nhanh logic kéo thả.
+        bool editorHeld;
+        Vector2 editorPos;
+
+        bool ReadButton(out Vector2 pos)
+        {
+            pos = editorPos;
+            return editorHeld;
+        }
+
+        void OnGUI()
+        {
+            var e = Event.current;
+            editorPos = new Vector2(e.mousePosition.x, Screen.height - e.mousePosition.y);
+            if (e.button != 0) return;
+            if (e.type == EventType.MouseDown) editorHeld = true;
+            else if (e.type == EventType.MouseUp) editorHeld = false;
+        }
+#endif
+    }
+}

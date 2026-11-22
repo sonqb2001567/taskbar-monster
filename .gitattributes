@@ -1,0 +1,36 @@
+# Chuẩn hoá xuống dòng cho mọi file text
+* text=auto
+
+# Code và file text thường
+*.cs     text diff=csharp
+*.shader text
+*.json   text
+*.md     text
+
+# File YAML của Unity: merge bằng UnityYAMLMerge (Smart Merge) khi có xung đột
+*.unity      text merge=unityyamlmerge eol=lf
+*.prefab     text merge=unityyamlmerge eol=lf
+*.asset      text merge=unityyamlmerge eol=lf
+*.mat        text merge=unityyamlmerge eol=lf
+*.anim       text merge=unityyamlmerge eol=lf
+*.controller text merge=unityyamlmerge eol=lf
+*.meta       text merge=unityyamlmerge eol=lf
+
+# File nhị phân lớn: lưu qua Git LFS
+# Ảnh / pixel art
+*.png      filter=lfs diff=lfs merge=lfs -text
+*.jpg      filter=lfs diff=lfs merge=lfs -text
+*.jpeg     filter=lfs diff=lfs merge=lfs -text
+*.gif      filter=lfs diff=lfs merge=lfs -text
+*.tga      filter=lfs diff=lfs merge=lfs -text
+*.psd      filter=lfs diff=lfs merge=lfs -text
+*.aseprite filter=lfs diff=lfs merge=lfs -text
+*.ase      filter=lfs diff=lfs merge=lfs -text
+*.ico      filter=lfs diff=lfs merge=lfs -text
+# Âm thanh
+*.wav      filter=lfs diff=lfs merge=lfs -text
+*.mp3      filter=lfs diff=lfs merge=lfs -text
+*.ogg      filter=lfs diff=lfs merge=lfs -text
+# Font
+*.ttf      filter=lfs diff=lfs merge=lfs -text
+*.otf      filter=lfs diff=lfs merge=lfs -text
