@@ -19,13 +19,16 @@ namespace TaskbarMonster.Platform
     [DefaultExecutionOrder(-90)]
     public class WindowService : MonoBehaviour
     {
-        [Tooltip("Chiều cao dải game, pixel vật lý")]
-        public int stripHeight = 160;
+        [Tooltip("Chiều cao dải game, pixel vật lý. 0 = tự tính theo DPI (40 pixel ảnh)")]
+        public int stripHeight = 0;
 
         [Tooltip("Bao lâu kiểm tra lại vị trí taskbar và app toàn màn hình (giây)")]
         public float recheckInterval = 2f;
 
         public static IntPtr Hwnd { get; private set; }
+
+        /// <summary>Dải đã có kích thước thật (lần đặt vị trí đầu tiên đã xong).</summary>
+        public static bool Ready { get; private set; }
         public static bool DebugSolid { get; private set; }
         public static event Action<bool> DebugSolidChanged;
 
@@ -52,6 +55,7 @@ namespace TaskbarMonster.Platform
             if (Hwnd == IntPtr.Zero)
             {
                 Debug.LogError("[Window] Không tìm thấy cửa sổ UnityWndClass của process này");
+                Ready = true; // vẫn cho game chạy, chỉ là không có dải trong suốt
                 yield break;
             }
             Debug.Log($"[Window] hwnd=0x{Hwnd.ToInt64():X}, Screen.dpi={Screen.dpi}");
@@ -61,7 +65,8 @@ namespace TaskbarMonster.Platform
 
         IEnumerator ApplyStrip(bool force)
         {
-            var strip = TaskbarLocator.GetStripRect(stripHeight, out string reason);
+            int height = stripHeight > 0 ? stripHeight : PixelGrid.StripArtHeight * PixelGrid.Scale;
+            var strip = TaskbarLocator.GetStripRect(height, out string reason);
             if (!force && strip.Equals(currentStrip)) yield break;
             busyApplying = true;
             currentStrip = strip;
@@ -91,6 +96,7 @@ namespace TaskbarMonster.Platform
             yield return null;
             Debug.Log($"[Window] Unity Screen = {Screen.width}x{Screen.height}");
             busyApplying = false;
+            Ready = true;
         }
 
         void SetClickThrough(bool through)
@@ -183,6 +189,7 @@ namespace TaskbarMonster.Platform
 #else
         void Start()
         {
+            Ready = true;
             Debug.Log("[Window] Đang chạy trong Editor: bỏ qua cửa sổ trong suốt. " +
                       "Dùng menu Taskbar Monster > Build và chạy (Windows) để test M0.");
         }

@@ -4,13 +4,13 @@ using UnityEngine;
 
 namespace TaskbarMonster
 {
-    /// <summary>Dựng toàn bộ M0 bằng code sau khi scene load, nên không phụ thuộc nội dung scene.</summary>
+    /// <summary>Dựng toàn bộ game bằng code sau khi scene load, nên không phụ thuộc nội dung scene.</summary>
     public static class GameBootstrap
     {
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
         {
-            if (Object.FindAnyObjectByType<WindowService>() != null) return;
+            if (Object.FindAnyObjectByType<GameController>() != null) return;
 
             Application.runInBackground = true;
 
@@ -27,14 +27,8 @@ namespace TaskbarMonster
             var camGo = new GameObject("StripCamera", typeof(Camera), typeof(StripCamera));
             camGo.transform.SetParent(root.transform, false);
 
-            var pet = new GameObject("Pet_Placeholder", typeof(SpriteRenderer));
-            pet.transform.SetParent(root.transform, false);
-            pet.GetComponent<SpriteRenderer>().sprite =
-                PixelSprites.Slime(new Color(0.36f, 0.81f, 0.69f), new Color(0.12f, 0.29f, 0.25f));
-            pet.transform.position = new Vector3(Screen.width * 0.5f, 2f, 0f);
-            pet.AddComponent<PetView>();
-
-            Debug.Log("[Boot] Taskbar Monster M0 khởi động");
+            root.AddComponent<GameController>();
+            Debug.Log("[Boot] Taskbar Monster khởi động");
         }
     }
 }

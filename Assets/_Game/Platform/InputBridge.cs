@@ -18,6 +18,13 @@ namespace TaskbarMonster.Platform
         public static bool Down { get; private set; }
         public static bool Up { get; private set; }
 
+        /// <summary>
+        /// Một cú bấm chỉ được một đối tượng xử lý: đối tượng nào nhận thì gọi Consume().
+        /// Thú chạy trước (execution order -10) nên được ưu tiên hơn bát ăn, phân… nằm dưới nó.
+        /// </summary>
+        public static bool Consumed { get; private set; }
+        public static void Consume() => Consumed = true;
+
         void Update()
         {
             bool held = ReadButton(out Vector2 pos);
@@ -25,6 +32,7 @@ namespace TaskbarMonster.Platform
             Down = held && !Held;
             Up = !held && Held;
             Held = held;
+            Consumed = false;
         }
 
 #if TM_NATIVE
