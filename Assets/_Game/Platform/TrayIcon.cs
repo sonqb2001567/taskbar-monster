@@ -8,11 +8,10 @@ using UnityEngine;
 
 namespace TaskbarMonster.Platform
 {
-    public enum TrayCommand { ToggleVisible, Quit }
-
     /// <summary>
     /// Icon ở khay hệ thống (vùng "hidden icons" cạnh đồng hồ).
     /// Click trái: ẩn/hiện thú. Click phải: menu Ẩn/Hiện + Thoát.
+    /// Bản build test (TM_DEBUG) có thêm menu con "Debug".
     ///
     /// Vì sao cần thread riêng: icon khay báo sự kiện chuột bằng window message, mà Unity không
     /// cho mình can thiệp vào vòng xử lý message của cửa sổ chính. Nên mình tạo một cửa sổ ẩn
@@ -24,6 +23,8 @@ namespace TaskbarMonster.Platform
         public static readonly ConcurrentQueue<TrayCommand> Commands = new();
         /// <summary>Main thread ghi, thread tray đọc để đặt nhãn menu.</summary>
         public static volatile bool PetsHidden;
+        /// <summary>Tốc độ thời gian hiện tại, để đánh dấu trong menu Debug.</summary>
+        public static volatile int DebugSpeed = 1;
 
         const string ClassName = "TaskbarMonsterTrayWnd";
         const uint WM_NULL = 0x0000, WM_DESTROY = 0x0002, WM_CLOSE = 0x0010;
@@ -31,9 +32,12 @@ namespace TaskbarMonster.Platform
         const uint WM_APP_TRAY = 0x8001; // WM_APP + 1: message icon khay gửi về
         const uint NIM_ADD = 0, NIM_DELETE = 2;
         const uint NIF_MESSAGE = 0x1, NIF_ICON = 0x2, NIF_TIP = 0x4;
-        const uint MF_STRING = 0x0, MF_SEPARATOR = 0x800;
+        const uint MF_STRING = 0x0, MF_CHECKED = 0x8, MF_POPUP = 0x10, MF_SEPARATOR = 0x800;
+        const uint MB_YESNO = 0x4, MB_ICONWARNING = 0x30, MB_SETFOREGROUND = 0x10000, MB_TOPMOST = 0x40000;
+        const int IDYES = 6;
         const uint TPM_RIGHTBUTTON = 0x2, TPM_BOTTOMALIGN = 0x20, TPM_NONOTIFY = 0x80, TPM_RETURNCMD = 0x100;
-        const uint ID_TOGGLE = 1, ID_QUIT = 2;
+        const uint ID_TOGGLE = 1, ID_QUIT = 2, ID_EGG_SHOP = 3;
+        const uint ID_RESET = 10, ID_SKIP_HOUR = 11, ID_HUNGRY = 12, ID_SPEED1 = 13, ID_SPEED60 = 14, ID_SPEED600 = 15;
         static readonly IntPtr IDI_APPLICATION = new IntPtr(32512);
 
         static Thread thread;
@@ -146,7 +150,20 @@ namespace TaskbarMonster.Platform
         static void ShowMenu(IntPtr hWnd)
         {
             IntPtr menu = CreatePopupMenu();
+            AppendMenu(menu, MF_STRING, new UIntPtr(ID_EGG_SHOP), "Quầy trứng");
             AppendMenu(menu, MF_STRING, new UIntPtr(ID_TOGGLE), PetsHidden ? "Hiện thú" : "Ẩn thú");
+#if TM_DEBUG
+            IntPtr debug = CreatePopupMenu();
+            AppendMenu(debug, MF_STRING, new UIntPtr(ID_RESET), "Bắt đầu lại từ trứng…");
+            AppendMenu(debug, MF_STRING, new UIntPtr(ID_SKIP_HOUR), "Tua 1 giờ chơi");
+            AppendMenu(debug, MF_STRING, new UIntPtr(ID_HUNGRY), "Làm thú đói ngay");
+            AppendMenu(debug, MF_SEPARATOR, UIntPtr.Zero, null);
+            int speed = DebugSpeed;
+            AppendMenu(debug, MF_STRING | (speed == 1 ? MF_CHECKED : 0u), new UIntPtr(ID_SPEED1), "Tốc độ x1");
+            AppendMenu(debug, MF_STRING | (speed == 60 ? MF_CHECKED : 0u), new UIntPtr(ID_SPEED60), "Tốc độ x60");
+            AppendMenu(debug, MF_STRING | (speed == 600 ? MF_CHECKED : 0u), new UIntPtr(ID_SPEED600), "Tốc độ x600");
+            AppendMenu(menu, MF_POPUP, new UIntPtr((ulong)debug.ToInt64()), "Debug"); // menu cha sẽ huỷ luôn menu con
+#endif
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenu(menu, MF_STRING, new UIntPtr(ID_QUIT), "Thoát Taskbar Monster");
 
@@ -158,8 +175,22 @@ namespace TaskbarMonster.Platform
             PostMessage(hWnd, WM_NULL, IntPtr.Zero, IntPtr.Zero);
             DestroyMenu(menu);
 
-            if (cmd == ID_TOGGLE) Commands.Enqueue(TrayCommand.ToggleVisible);
-            else if (cmd == ID_QUIT) Commands.Enqueue(TrayCommand.Quit);
+            switch (cmd)
+            {
+                case ID_TOGGLE: Commands.Enqueue(TrayCommand.ToggleVisible); break;
+                case ID_QUIT: Commands.Enqueue(TrayCommand.Quit); break;
+                case ID_EGG_SHOP: Commands.Enqueue(TrayCommand.OpenEggShop); break;
+                case ID_RESET:
+                    if (MessageBox(hWnd, "Xoá thú hiện tại và bắt đầu lại từ một quả trứng?",
+                            "Taskbar Monster (debug)", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) == IDYES)
+                        Commands.Enqueue(TrayCommand.DebugResetToEgg);
+                    break;
+                case ID_SKIP_HOUR: Commands.Enqueue(TrayCommand.DebugSkipHour); break;
+                case ID_HUNGRY: Commands.Enqueue(TrayCommand.DebugMakeHungry); break;
+                case ID_SPEED1: Commands.Enqueue(TrayCommand.DebugSpeed1); break;
+                case ID_SPEED60: Commands.Enqueue(TrayCommand.DebugSpeed60); break;
+                case ID_SPEED600: Commands.Enqueue(TrayCommand.DebugSpeed600); break;
+            }
         }
 
         static NOTIFYICONDATA MakeData(uint flags) => new NOTIFYICONDATA
@@ -246,6 +277,7 @@ namespace TaskbarMonster.Platform
         [DllImport("user32.dll")] static extern int TrackPopupMenu(IntPtr menu, uint flags, int x, int y, int reserved, IntPtr hWnd, IntPtr rect);
         [DllImport("user32.dll")] static extern bool DestroyMenu(IntPtr menu);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "MessageBoxW")] static extern int MessageBox(IntPtr hWnd, string text, string caption, uint type);
         [DllImport("user32.dll", EntryPoint = "LoadIconW")] static extern IntPtr LoadIcon(IntPtr instance, IntPtr name);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "ExtractIconW")] static extern IntPtr ExtractIcon(IntPtr instance, string exePath, uint index);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "Shell_NotifyIconW")] static extern bool Shell_NotifyIcon(uint message, ref NOTIFYICONDATA data);

@@ -36,6 +36,8 @@ namespace TaskbarMonster.View
             { 'p', new Color32(252, 252, 252, 255) },  // nền bong bóng
             { 'n', new Color32(28, 33, 42, 255) },     // nền bảng chỉ số
             { 'l', new Color32(70, 78, 92, 255) },     // rãnh thanh chỉ số
+            { 'k', new Color32(204, 168, 116, 255) },  // vải bố túi đồ ăn
+            { 'o', new Color32(118, 140, 56, 255) },   // mùi hôi
         };
 
         static readonly Dictionary<string, Sprite> Cache = new Dictionary<string, Sprite>();
@@ -44,33 +46,47 @@ namespace TaskbarMonster.View
 
         // ------------------------------------------------------------------ đồ trong nhà
 
+        /// <summary>
+        /// Bát hiện đúng lượng đồ ăn còn lại: hạt lấp dần từ đáy lòng bát lên miệng bát rồi
+        /// thành ngọn. 6/6 = đầy có ngọn, 3/6 = lưng nửa bát, 0/6 = bát rỗng.
+        /// </summary>
         public static Sprite Bowl(int food, int capacity)
         {
-            if (food <= 0) return Get("bowl0", BowlEmpty);
-            return food * 2 >= capacity ? Get("bowl2", BowlFull) : Get("bowl1", BowlHalf);
+            int cap = Mathf.Max(1, capacity);
+            food = Mathf.Clamp(food, 0, cap);
+            string key = $"bowl{food}of{cap}";
+            if (Cache.TryGetValue(key, out var cached)) return cached;
+
+            char[] mound = "............".ToCharArray();  // ngọn, cột 3..8
+            char[] top = "#iiiiiiiiii#".ToCharArray();    // miệng bát, cột 1..10
+            char[] bottom = ".#iiiiiiii#.".ToCharArray(); // đáy lòng bát, cột 2..9
+            int[] bottomOrder = { 5, 6, 4, 7, 3, 8, 2, 9 };
+            int[] topOrder = { 5, 6, 4, 7, 3, 8, 2, 9, 1, 10 };
+            int[] moundOrder = { 5, 6, 4, 7, 3, 8 };
+            int total = bottomOrder.Length + topOrder.Length + moundOrder.Length; // 24 hạt
+            int grains = Mathf.RoundToInt(total * food / (float)cap);
+            for (int g = 0; g < grains; g++)
+            {
+                if (g < bottomOrder.Length) bottom[bottomOrder[g]] = 'f';
+                else if (g < bottomOrder.Length + topOrder.Length) top[topOrder[g - bottomOrder.Length]] = 'f';
+                else mound[moundOrder[g - bottomOrder.Length - topOrder.Length]] = 'f';
+            }
+            return Get(key, new[] { new string(mound), new string(top), new string(bottom), "..########.." });
         }
 
-        static readonly string[] BowlFull =
+        public static Sprite Sack => Get("sack", new[]
         {
-            "...ffffff...",
-            "#ffffffffff#",
-            ".#iiiiiiii#.",
-            "..########..",
-        };
-        static readonly string[] BowlHalf =
-        {
-            "............",
-            "#iffffffffi#",
-            ".#iiiiiiii#.",
-            "..########..",
-        };
-        static readonly string[] BowlEmpty =
-        {
-            "............",
-            "#iiiiiiiiii#",
-            ".#iiiiiiii#.",
-            "..########..",
-        };
+            "..#..#..",
+            "...##...",
+            "..#kk#..",
+            ".#kkkk#.",
+            "#kkkkkk#",
+            "#kkffkk#",
+            "#kfffkk#",
+            "#kkkkkk#",
+            "#kkkkkk#",
+            ".######.",
+        });
 
         public static Sprite Bath => Get("bath", new[]
         {
@@ -91,6 +107,47 @@ namespace TaskbarMonster.View
             "#bbbbb#",
             "#######",
         });
+
+        /// <summary>
+        /// Quả bóng đỏ có sọc trắng. 4 khung hình: sọc trượt ngang để trông như đang lăn
+        /// (xoay sprite pixel theo góc lẻ sẽ bị nhoè, nên đổi khung thay vì xoay).
+        /// </summary>
+        public static Sprite Ball(int frame)
+        {
+            frame = ((frame % 4) + 4) % 4;
+            string key = "ball" + frame;
+            if (Cache.TryGetValue(key, out var cached)) return cached;
+            var rows = new[] { ".####.", "#rrrr#", "#rrrr#", "#rrrr#", "#rrrr#", ".####." };
+            for (int r = 1; r <= 4; r++)
+            {
+                var c = rows[r].ToCharArray();
+                c[1 + frame] = 'w';
+                rows[r] = new string(c);
+            }
+            return Get(key, rows);
+        }
+
+        /// <summary>Mũi tên chỉ xuống, đánh dấu con thú đang được chọn.</summary>
+        public static Sprite SelectArrow => Get("select_arrow", new[]
+        {
+            "#####",
+            "#yyy#",
+            ".#y#.",
+            "..#..",
+        });
+
+        /// <summary>Làn khói "phụt" khi dọn phân.</summary>
+        public static Sprite Puff => Get("puff", new[]
+        {
+            "..qqq..",
+            ".qpppq.",
+            "qpppppq",
+            ".qpppq.",
+            "..q.q..",
+        });
+
+        /// <summary>Tia lấp lánh 3x3.</summary>
+        public static Sprite Sparkle => Get("sparkle", new[] { ".y.", "yyy", ".y." });
 
         // ------------------------------------------------------------------ thú
 
@@ -183,8 +240,14 @@ namespace TaskbarMonster.View
         public static Sprite IconSad => Get("i_sad", new[] { "HH.HH", "HHHHH", "HHHHH", ".HHH.", "..H.." });
         public static Sprite IconEnergy => Get("i_energy", new[] { "..yy.", ".yy..", "yyyy.", "..yy.", ".yy.." });
         public static Sprite IconHealth => Get("i_health", new[] { "..r..", "..r..", "rrrrr", "..r..", "..r.." });
+        public static Sprite IconDirty => Get("i_dirty", new[] { ".o..o", "o..o.", ".o..o", "o..o.", ".o..o" });
+        public static Sprite IconEating => Get("i_eating", new[] { ".....", ".f.f.", "fffff", "#iii#", ".###." });
+        public static Sprite IconBathing => Get("i_bathing", new[] { "d.d.d", ".....", ".d.d.", ".....", "d.d.d" });
+        public static Sprite IconPooping => Get("i_pooping", new[] { "..b..", ".bbb.", ".bbb.", "bbbbb", "bbbbb" });
         public static Sprite IconWarning => Get("i_warn", new[] { "..r..", "..r..", "..r..", ".....", "..r.." });
         public static Sprite IconSleep => Get("i_sleep", new[] { "zzzzz", "...z.", "..z..", ".z...", "zzzzz" });
+        public static Sprite IconSurprise => Get("i_surprise", new[] { ".y.y.", ".y.y.", ".y.y.", ".....", ".y.y." });
+        public static Sprite IconAngry => Get("i_angry", new[] { "rr.rr", "r...r", ".....", "r...r", "rr.rr" });
         public static Sprite IconFast => Get("i_fast", new[] { "r...r..", "rr..rr.", "rrr.rrr", "rr..rr.", "r...r.." });
 
         /// <summary>Bong bóng 9x9 (đuôi chỉ xuống), biểu tượng 5x5 đặt ở ô (2,2).</summary>

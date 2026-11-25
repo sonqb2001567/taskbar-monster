@@ -32,20 +32,57 @@ namespace TaskbarMonster.Platform
         public static bool DebugSolid { get; private set; }
         public static event Action<bool> DebugSolidChanged;
 
+        /// <summary>Lệnh từ menu khay mà WindowService không tự xử lý (các lệnh Debug).</summary>
+        public static event Action<TrayCommand> TrayCommandReceived;
+
+        static void RaiseTrayCommand(TrayCommand cmd) => TrayCommandReceived?.Invoke(cmd);
+
+        /// <summary>Chiều cao dải bình thường (pixel màn hình).</summary>
+        public static int BaseHeight => PixelGrid.StripArtHeight * PixelGrid.Scale;
+
+        /// <summary>
+        /// Chiều cao cửa sổ giao diện cần (pixel màn hình), đặt một lần lúc khởi động. Lớn hơn
+        /// BaseHeight thì cửa sổ cao hơn dải, phần thêm phía trên dùng để vẽ khung (quầy trứng,
+        /// thông tin thú); khi không có khung thì phần đó trong suốt và click xuyên qua.
+        /// 0 = chiều cao bình thường.
+        /// </summary>
+        public static int RequestedHeight { get; set; }
+
+        static WindowService instance;
+
+        /// <summary>
+        /// Bật khi cần gõ phím (ô đổi tên): cửa sổ tạm được nhận focus bàn phím. Tắt thì trả focus
+        /// về cửa sổ đang dùng trước đó. Bình thường cửa sổ game không bao giờ lấy focus.
+        /// </summary>
+        public static void SetKeyboardFocus(bool on)
+        {
+#if TM_NATIVE
+            if (instance != null) instance.ApplyKeyboardFocus(on);
+#else
+            if (instance == null) return; // Editor: Game view tự nhận phím khi được click
+#endif
+        }
+
         static void SetDebugSolid(bool on)
         {
             DebugSolid = on;
             DebugSolidChanged?.Invoke(on);
         }
 
+        void Awake() => instance = this;
+
 #if TM_NATIVE
         Win32.RECT currentStrip;
         uint baseExStyle;
+        bool keyboardFocus;
+        IntPtr previousForeground;
         bool clickThrough;
         bool fullscreenBusy;   // có app toàn màn hình
         bool userHidden;       // người chơi bấm "Ẩn thú" ở icon khay
         bool visible = true;
         bool busyApplying;
+        bool firstApplyDone;
+        int guardLogs;
         bool prevQ, prevD;
         float nextCheck;
 
@@ -65,23 +102,29 @@ namespace TaskbarMonster.Platform
 
         IEnumerator ApplyStrip(bool force)
         {
-            int height = stripHeight > 0 ? stripHeight : PixelGrid.StripArtHeight * PixelGrid.Scale;
+            int height = Mathf.Max(stripHeight > 0 ? stripHeight : BaseHeight, RequestedHeight);
             var strip = TaskbarLocator.GetStripRect(height, out string reason);
             if (!force && strip.Equals(currentStrip)) yield break;
             busyApplying = true;
             currentStrip = strip;
             Debug.Log($"[Window] Dải {strip} ({reason})");
 
-            // 1. Để Unity tự đổi kích thước backbuffer trước (hàm này có thể đặt lại viền cửa sổ)
-            Screen.SetResolution(strip.Width, strip.Height, FullScreenMode.Windowed);
-            yield return null;
-            yield return null;
+            // 1. Lần đầu: để Unity tự đổi kích thước backbuffer (hàm này có thể đặt lại viền cửa sổ).
+            //    Các lần sau KHÔNG gọi nữa: Unity áp dụng SetResolution trễ vài frame và giữ nguyên
+            //    mép trên khi đổi cỡ, nên sẽ kéo cửa sổ trượt xuống trùm taskbar. Chỉ cần SetWindowPos,
+            //    Unity tự theo kích thước cửa sổ mới.
+            if (!firstApplyDone)
+            {
+                Screen.SetResolution(strip.Width, strip.Height, FullScreenMode.Windowed);
+                yield return null;
+                yield return null;
+            }
 
             // 2. Bỏ viền + thanh tiêu đề
             Win32.SetStyle(Hwnd, Win32.WS_POPUP | Win32.WS_VISIBLE);
 
             // 3. Ẩn khỏi taskbar/Alt-Tab, không lấy focus; bắt đầu ở trạng thái click xuyên qua
-            baseExStyle = Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOPMOST;
+            baseExStyle = ExStyleBase();
             clickThrough = false;
             SetClickThrough(true);
 
@@ -96,7 +139,33 @@ namespace TaskbarMonster.Platform
             yield return null;
             Debug.Log($"[Window] Unity Screen = {Screen.width}x{Screen.height}");
             busyApplying = false;
+            firstApplyDone = true;
             Ready = true;
+        }
+
+        uint ExStyleBase() =>
+            Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_TOPMOST | (keyboardFocus ? 0u : Win32.WS_EX_NOACTIVATE);
+
+        void ApplyKeyboardFocus(bool on)
+        {
+            if (Hwnd == IntPtr.Zero || on == keyboardFocus) return;
+            keyboardFocus = on;
+            baseExStyle = ExStyleBase();
+            bool through = clickThrough;
+            clickThrough = !through;   // ép ghi lại kiểu cửa sổ với baseExStyle mới
+            SetClickThrough(through);
+
+            if (on)
+            {
+                previousForeground = Win32.GetForegroundWindow();
+                Win32.SetForegroundWindow(Hwnd);
+            }
+            else if (Win32.GetForegroundWindow() == Hwnd   // người chơi chưa tự chuyển sang app khác
+                     && previousForeground != IntPtr.Zero && previousForeground != Hwnd && Win32.IsWindow(previousForeground))
+            {
+                Win32.SetForegroundWindow(previousForeground);
+            }
+            Debug.Log($"[Window] Focus bàn phím: {(on ? "bật" : "tắt")}");
         }
 
         void SetClickThrough(bool through)
@@ -113,8 +182,24 @@ namespace TaskbarMonster.Platform
             HandleTrayCommands();
             if (Hwnd == IntPtr.Zero || busyApplying) return;
 
-            bool solid = DebugSolid || HitRegistry.IsCaptured || HitRegistry.HitAny(InputBridge.Position);
+            bool solid = DebugSolid || keyboardFocus || HitRegistry.IsCaptured || HitRegistry.HitAny(InputBridge.Position);
             SetClickThrough(!solid);
+
+            // Giao diện cần dải cao hơn / thấp lại: đặt lại ngay, không chờ lần kiểm tra định kỳ
+            int wanted = Mathf.Max(stripHeight > 0 ? stripHeight : BaseHeight, RequestedHeight);
+            if (visible && wanted != currentStrip.Height)
+            {
+                StartCoroutine(ApplyStrip(force: false));
+                return;
+            }
+
+            // Chốt canh: có gì đó (thường là chính Unity) dời / đổi cỡ cửa sổ thì đặt lại ngay
+            if (visible && Win32.GetWindowRect(Hwnd, out var actual) && !actual.Equals(currentStrip))
+            {
+                if (guardLogs++ < 5) Debug.Log($"[Window] Cửa sổ bị lệch {actual}, đặt lại {currentStrip}");
+                Win32.SetWindowPos(Hwnd, Win32.HWND_TOPMOST, currentStrip.Left, currentStrip.Top,
+                    currentStrip.Width, currentStrip.Height, Win32.SWP_NOACTIVATE);
+            }
 
             if (Time.unscaledTime >= nextCheck)
             {
@@ -143,11 +228,22 @@ namespace TaskbarMonster.Platform
                     Debug.Log("[Window] Thoát từ icon khay");
                     Application.Quit();
                 }
-                else
+                else if (cmd == TrayCommand.ToggleVisible)
                 {
                     userHidden = !userHidden;
                     TrayIcon.PetsHidden = userHidden;
                     ApplyVisibility();
+                }
+                else
+                {
+                    // Mở quầy trứng khi đang ẩn thú thì hiện lại dải trước
+                    if (cmd == TrayCommand.OpenEggShop && userHidden)
+                    {
+                        userHidden = false;
+                        TrayIcon.PetsHidden = false;
+                        ApplyVisibility();
+                    }
+                    RaiseTrayCommand(cmd);
                 }
             }
         }

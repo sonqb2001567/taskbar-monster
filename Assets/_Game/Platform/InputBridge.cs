@@ -18,6 +18,10 @@ namespace TaskbarMonster.Platform
         public static bool Down { get; private set; }
         public static bool Up { get; private set; }
 
+        /// <summary>Chuột phải vừa được bấm trong frame này.</summary>
+        public static bool RightDown { get; private set; }
+        static bool rightHeld;
+
         /// <summary>
         /// Một cú bấm chỉ được một đối tượng xử lý: đối tượng nào nhận thì gọi Consume().
         /// Thú chạy trước (execution order -10) nên được ưu tiên hơn bát ăn, phân… nằm dưới nó.
@@ -28,6 +32,9 @@ namespace TaskbarMonster.Platform
         void Update()
         {
             bool held = ReadButton(out Vector2 pos);
+            bool right = ReadRightButton();
+            RightDown = right && !rightHeld;
+            rightHeld = right;
             Position = pos;
             Down = held && !Held;
             Up = !held && Held;
@@ -53,10 +60,14 @@ namespace TaskbarMonster.Platform
             }
             return Win32.IsKeyDown(Win32.VK_LBUTTON);
         }
+
+        static bool ReadRightButton() => Win32.IsKeyDown(Win32.VK_RBUTTON);
 #else
         // Trong Editor: dùng sự kiện IMGUI của Game view, chỉ để thử nhanh logic kéo thả.
-        bool editorHeld;
+        bool editorHeld, editorRightHeld;
         Vector2 editorPos;
+
+        bool ReadRightButton() => editorRightHeld;
 
         bool ReadButton(out Vector2 pos)
         {
@@ -68,6 +79,12 @@ namespace TaskbarMonster.Platform
         {
             var e = Event.current;
             editorPos = new Vector2(e.mousePosition.x, Screen.height - e.mousePosition.y);
+            if (e.button == 1)
+            {
+                if (e.type == EventType.MouseDown) editorRightHeld = true;
+                else if (e.type == EventType.MouseUp) editorRightHeld = false;
+                return;
+            }
             if (e.button != 0) return;
             if (e.type == EventType.MouseDown) editorHeld = true;
             else if (e.type == EventType.MouseUp) editorHeld = false;

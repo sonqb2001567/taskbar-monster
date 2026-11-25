@@ -7,9 +7,12 @@ namespace TaskbarMonster.View
 {
     /// <summary>
     /// Thông tin hiện quanh một con thú:
-    ///   - Bong bóng trên đầu khi có nhu cầu (đói, bẩn, buồn, buồn ngủ, Health thấp).
-    ///   - Bảng 5 thanh chỉ số khi rê chuột lên thú khoảng nửa giây.
-    ///   - Tim bay lên khi được xoa đầu.
+    ///   - Bong bóng trên đầu cho biết thú ĐANG làm gì (ăn, tắm, đi vệ sinh — còn hiện thêm
+    ///     vài giây sau khi xong để người chơi kịp thấy) hoặc ĐANG CẦN gì (đói, bẩn, buồn,
+    ///     buồn ngủ, Health thấp).
+    ///   - Tên thú khi rê chuột lên (thay chỗ bong bóng), và bảng 5 thanh chỉ số sau nửa giây.
+    ///   - Tim bay lên khi được xoa đầu, chơi cùng bạn, hoặc (nghịch ngợm) được nhấc lên.
+    ///   - "!!" khi thú nhút nhát giật mình, dấu giận khi thú hung dữ bị nhấc hoặc gầm gừ.
     /// Mọi thứ vẽ bằng sprite đặc (alpha 0 hoặc 1) vì nền cửa sổ trong suốt
     /// không pha trộn đẹp các điểm ảnh bán trong suốt.
     /// </summary>
@@ -20,10 +23,13 @@ namespace TaskbarMonster.View
 
         PetView view;
         GameSim sim;
-        SpriteRenderer bubble, bubbleIcon;
+        SpriteRenderer bubble, bubbleIcon, nameBg, nameText;
         Transform panel;
         SpriteRenderer[] barFills;
         float hoverTime;
+        Sprite lingerIcon;   // bong bóng hành động vừa xong, giữ thêm một lúc
+        float lingerTime;
+        const float LingerSeconds = 2.5f;
         readonly List<(Transform t, float age)> hearts = new List<(Transform, float)>();
 
         public void Init(PetView owner, GameSim simulation)
@@ -34,6 +40,10 @@ namespace TaskbarMonster.View
             var parent = owner.transform.parent;
             bubble = NewSprite(parent, "Bubble", PixelSprites.Bubble, 10);
             bubbleIcon = NewSprite(parent, "BubbleIcon", null, 11);
+            nameBg = NewSprite(parent, "NameBg", PixelSprites.White, 12);
+            nameBg.color = UiCanvas.Panel;
+            nameText = NewSprite(parent, "NameText", null, 13);
+            nameText.color = UiCanvas.Ink;
             BuildPanel(parent);
         }
 
@@ -41,14 +51,38 @@ namespace TaskbarMonster.View
         {
             if (bubble) Destroy(bubble.gameObject);
             if (bubbleIcon) Destroy(bubbleIcon.gameObject);
+            if (nameBg) Destroy(nameBg.gameObject);
+            if (nameText) Destroy(nameText.gameObject);
             if (panel) Destroy(panel.gameObject);
             foreach (var h in hearts) if (h.t) Destroy(h.t.gameObject);
         }
 
         public void OnSimEvent(SimEvent e)
         {
-            if (e.Type == SimEventType.Petted)
-                for (int i = 0; i < 3; i++) SpawnHeart(i * 0.15f, (i - 1) * 4f);
+            switch (e.Type)
+            {
+                case SimEventType.Petted:
+                    for (int i = 0; i < 3; i++) SpawnHeart(i * 0.15f, (i - 1) * 4f);
+                    break;
+                case SimEventType.PlayedTogether:
+                case SimEventType.Delighted:
+                    for (int i = 0; i < 2; i++) SpawnHeart(i * 0.2f, (i == 0 ? -3f : 3f));
+                    break;
+                case SimEventType.Startled: Linger(PixelSprites.IconSurprise); break;
+                case SimEventType.Angry: Linger(PixelSprites.IconAngry); break;
+                case SimEventType.Teased: Linger(PixelSprites.IconAngry); break;
+                case SimEventType.Shoved:
+                case SimEventType.Sulked: Linger(PixelSprites.IconSad); break;
+                case SimEventType.Ate: Linger(PixelSprites.IconEating); break;
+                case SimEventType.Bathed: Linger(PixelSprites.IconBathing); break;
+                case SimEventType.Pooped: Linger(PixelSprites.IconPooping); break;
+            }
+        }
+
+        void Linger(Sprite icon)
+        {
+            lingerIcon = icon;
+            lingerTime = LingerSeconds;
         }
 
         void LateUpdate()
@@ -59,8 +93,9 @@ namespace TaskbarMonster.View
             bool interacting = view.CurrentMode != PetView.Mode.Sim;
 
             // --- Bong bóng nhu cầu ---
+            if (lingerTime > 0f) lingerTime -= Time.deltaTime;
             bool blink = false;
-            Sprite icon = interacting ? null : PickIcon(d, sim.Runtime(d), out blink);
+            Sprite icon = interacting ? null : PickIcon(d, sim.Runtime(d), lingerTime > 0f ? lingerIcon : null, out blink);
             bool showBubble = icon != null && !(blink && Mathf.Repeat(Time.time, 1f) < 0.35f);
             bubble.enabled = bubbleIcon.enabled = showBubble;
             if (showBubble)
@@ -70,6 +105,25 @@ namespace TaskbarMonster.View
                 Place(bubble.transform, x, y, s);
                 bubbleIcon.sprite = icon;
                 Place(bubbleIcon.transform, x, y + 3f * s, s);
+            }
+
+            // --- Tên khi rê chuột (thay chỗ bong bóng) ---
+            bool showName = view.Hovered && !interacting;
+            nameBg.enabled = nameText.enabled = showName;
+            if (showName)
+            {
+                bubble.enabled = bubbleIcon.enabled = false;
+                string label = d.dead ? $"{d.name} (đã mất)" : d.name;
+                int u = PixelText.UiScale;
+                int tw = PixelText.Measure(label);
+                float w = (tw + 4) * u, h = (PixelText.LineHeight + 1) * u;
+                float x = Mathf.Clamp(Mathf.Round(b.center.x - w / 2f), 0f, Mathf.Max(0f, Screen.width - w));
+                float y = Mathf.Round(b.max.y + s);
+                nameBg.transform.position = new Vector3(x, y, 0f);
+                nameBg.transform.localScale = new Vector3(w, h, 1f);
+                nameText.sprite = PixelText.Get(label);
+                nameText.transform.position = new Vector3(x + 2 * u, y, 0f);
+                nameText.transform.localScale = new Vector3(u, u, 1f);
             }
 
             // --- Bảng chỉ số khi rê chuột ---
@@ -97,18 +151,33 @@ namespace TaskbarMonster.View
             }
         }
 
-        static Sprite PickIcon(PetData d, PetRuntime rt, out bool blink)
+        /// <summary>
+        /// Thứ tự ưu tiên: Health nguy kịch > việc đang làm (ăn/tắm/đi vệ sinh) > việc vừa xong
+        /// > Health thấp > ngủ > nhu cầu.
+        /// </summary>
+        static Sprite PickIcon(PetData d, PetRuntime rt, Sprite linger, out bool blink)
         {
             blink = false;
             if (d.dead || d.stage == Stage.Egg) return null;
-            if (d.health < Balance.HealthWarn)
+            if (d.health < Balance.HealthCritical)
             {
-                blink = d.health < Balance.HealthCritical;
+                blink = true;
                 return PixelSprites.IconWarning;
             }
+            switch (rt.Action)
+            {
+                case PetAction.Eat: return PixelSprites.IconEating;
+                case PetAction.Bathe: return PixelSprites.IconBathing;
+                case PetAction.Poop: return PixelSprites.IconPooping;
+                case PetAction.Growl: return PixelSprites.IconAngry;
+                case PetAction.PlayTogether: return PixelSprites.IconHappy;
+                case PetAction.WaitTurn: return PixelSprites.IconHunger; // đứng chờ tới lượt ăn
+            }
+            if (linger != null) return linger;
+            if (d.health < Balance.HealthWarn) return PixelSprites.IconWarning;
             if (d.asleep) return PixelSprites.IconSleep;
             if (rt.Action == PetAction.Beg || d.hunger < Balance.LowNeed) return PixelSprites.IconHunger;
-            if (d.hygiene < Balance.LowNeed) return PixelSprites.IconHygiene;
+            if (d.hygiene < Balance.LowNeed) return PixelSprites.IconDirty;
             if (d.happiness < Balance.LowNeed) return PixelSprites.IconSad;
             return null;
         }

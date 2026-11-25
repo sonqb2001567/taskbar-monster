@@ -16,6 +16,15 @@ namespace TaskbarMonster.Core
         public int value;
     }
 
+    /// <summary>Quan hệ của một con với một con khác (mỗi bên giữ một bản, luôn bằng nhau).</summary>
+    [Serializable]
+    public class Relation
+    {
+        public string otherId;
+        public float affinity;      // -100 (thù) .. +100 (thân)
+        public float bondSeconds;   // tổng thời gian đã chơi cùng nhau
+    }
+
     [Serializable]
     public class PetData
     {
@@ -33,6 +42,7 @@ namespace TaskbarMonster.Core
         public double ageSeconds;       // giờ chơi kể từ khi đẻ trứng
         public double stageSeconds;     // giờ chơi ở giai đoạn hiện tại
         public float x;                 // vị trí trong phòng, pixel art
+        public int lane;                // lớp chiều sâu: 0 = phía trước, 1 = phía sau (chỉ để vẽ)
 
         public bool digesting;          // trong bụng có đồ ăn đang tiêu
         public float digestSeconds;
@@ -43,6 +53,14 @@ namespace TaskbarMonster.Core
 
         /// <summary>Bộ đếm sự kiện (meals, baths…), dùng cho điều kiện Alpha sau này.</summary>
         public List<Counter> counters = new List<Counter>();
+
+        public List<Relation> relations = new List<Relation>();
+
+        public Relation FindRelation(string otherId)
+        {
+            foreach (var r in relations) if (r.otherId == otherId) return r;
+            return null;
+        }
 
         public int GetCounter(string key)
         {
@@ -73,10 +91,14 @@ namespace TaskbarMonster.Core
     public class HomeData
     {
         public const float DefaultBowlX = 14f;
-        public const float DefaultBathX = 40f;
+        public const float DefaultSackX = 30f;
+        public const float DefaultBathX = 52f;
+        public const float DefaultBallX = 80f;
 
         public float bowlX = DefaultBowlX;   // người chơi kéo thả được, pixel art
+        public float sackX = DefaultSackX;
         public float bathX = DefaultBathX;
+        public float ballX = DefaultBallX;
         public int bowlFood;
         public int bowlCapacity = Balance.BowlCapacity;
         public List<PoopData> poops = new List<PoopData>();

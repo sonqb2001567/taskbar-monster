@@ -23,13 +23,13 @@ namespace TaskbarMonster.Core
         public const float HealthWarn = 30f;
         public const float HealthCritical = 10f;
 
-        // --- Ăn ---
+        // --- Ăn: kiểu "ăn vặt" — bữa nhỏ, ăn chậm, khoảng 1,5 giờ chơi ra bát một lần ---
         public const int BowlCapacity = 6;
-        public const float MealHunger = 35f;
-        public const float MealNutrition = 25f;
+        public const float MealHunger = 15f;      // mỗi phần ăn, cộng dần trong lúc ăn
+        public const float MealNutrition = 11f;   // giữ tỉ lệ dinh dưỡng/no như bản cũ (25/35)
         public const float MealHappiness = 3f;
-        public const float EatSeconds = 2.5f;
-        public const float HungryBelow = 60f;   // bát có đồ: đói dưới mức này thì đi ăn
+        public const float EatSeconds = 300f;     // một phần ăn kéo dài 5 phút
+        public const float HungryBelow = 80f;     // bát có đồ: đói dưới mức này thì đi ăn
         public const float BegBelow = 40f;      // bát trống: đói dưới mức này thì ra bát đòi ăn
         public const float DigestMinSeconds = 300f;  // ăn xong 5–15 phút thì đi vệ sinh
         public const float DigestMaxSeconds = 900f;

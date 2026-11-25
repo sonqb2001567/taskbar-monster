@@ -36,6 +36,7 @@ namespace TaskbarMonster.Platform
         public const int SW_SHOWNOACTIVATE = 4;
 
         public const int VK_LBUTTON = 0x01;
+        public const int VK_RBUTTON = 0x02;
         public const int VK_CONTROL = 0x11;
         public const int VK_MENU = 0x12; // phím Alt
 
@@ -85,7 +86,11 @@ namespace TaskbarMonster.Platform
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
         [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hWnd, ref POINT point);
         [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int virtualKey);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
         [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS margins);
         [DllImport("shell32.dll")] public static extern UIntPtr SHAppBarMessage(uint message, ref APPBARDATA data);
         [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);

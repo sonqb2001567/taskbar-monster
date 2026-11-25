@@ -18,6 +18,7 @@ namespace TaskbarMonster.Core.Tests
             data.home.bowlFood = bowlFood;
             var pet = data.pets[0];
             pet.stage = stage;
+            pet.personality = "friendly"; // tính cách cố định để số liệu test không phụ thuộc ngẫu nhiên
             return new GameSim(data, seed: 42) { RoomWidth = 400f };
         }
 
@@ -82,12 +83,13 @@ namespace TaskbarMonster.Core.Tests
             p.hunger = 30f;
             p.x = 200f;
 
-            Run(sim, 120f, 0.1f); // đủ thời gian đi ~190 pixel art và ăn vài bữa
+            // Đi ~190 pixel art rồi ăn: mỗi phần 5 phút, cần ~4 phần để no trên mức HungryBelow
+            Run(sim, 4 * Balance.EatSeconds + 120f, 0.5f);
 
             Assert.That(sim.Data.home.bowlFood, Is.LessThan(6));
             Assert.That(p.hunger, Is.GreaterThanOrEqualTo(Balance.HungryBelow));
-            Assert.That(p.digesting || p.needsPoop, Is.True);
             Assert.That(p.GetCounter("meals"), Is.GreaterThan(0));
+            Assert.That(p.digesting || p.needsPoop || sim.Data.home.poops.Count > 0, Is.True);
         }
 
         [Test]
@@ -97,7 +99,7 @@ namespace TaskbarMonster.Core.Tests
             var p = Pet(sim);
             p.hunger = 50f;
 
-            Run(sim, Balance.DigestMaxSeconds + 120f, 0.1f);
+            Run(sim, 3 * Balance.EatSeconds + Balance.DigestMaxSeconds + 120f, 0.5f);
 
             Assert.That(sim.Data.home.poops.Count, Is.GreaterThanOrEqualTo(1));
             int id = sim.Data.home.poops[0].id;
@@ -173,7 +175,8 @@ namespace TaskbarMonster.Core.Tests
             p.happiness = 50f;
 
             Assert.That(sim.Pet(p), Is.True);
-            Assert.That(p.happiness, Is.EqualTo(50f + Balance.PetHappiness).Within(0.01f));
+            float mul = PersonalityCatalog.Get(p.personality).PetHappinessMul;
+            Assert.That(p.happiness, Is.EqualTo(50f + Balance.PetHappiness * mul).Within(0.01f));
             Assert.That(sim.Pet(p), Is.False, "đang hồi chiêu");
 
             Run(sim, Balance.PetCooldownSeconds + 1f);
@@ -206,12 +209,12 @@ namespace TaskbarMonster.Core.Tests
             sim.HoldItem(HomeItem.Bowl, true);
             sim.PlaceItem(HomeItem.Bowl, 250f);
 
-            // Chạy tới bữa ăn đầu tiên, ghi lại chỗ thú đứng lúc ăn
+            // Chạy tới lúc bắt đầu ăn, ghi lại chỗ thú đứng
             float eatenAtX = -1f;
             for (int i = 0; i < 600 && eatenAtX < 0f; i++)
             {
                 sim.Tick(0.1f);
-                if (sim.Events.Any(e => e.Type == SimEventType.Ate)) eatenAtX = p.x;
+                if (sim.Runtime(p).Action == PetAction.Eat) eatenAtX = p.x;
             }
 
             Assert.That(sim.Data.home.bowlX, Is.EqualTo(250f));
@@ -255,6 +258,110 @@ namespace TaskbarMonster.Core.Tests
             sim.Drop(p, 200f);
             Run(sim, Balance.BatheSeconds + 0.5f, 0.1f);
             Assert.That(p.hygiene, Is.GreaterThan(99f));
+        }
+
+        [Test]
+        public void Eating_TakesFiveMinutes_AndGainsHungerGradually()
+        {
+            var sim = NewSim(bowlFood: 6);
+            var p = Pet(sim);
+            p.hunger = 50f;
+            p.x = sim.Data.home.bowlX;
+
+            for (int i = 0; i < 100 && sim.Runtime(p).Action != PetAction.Eat; i++) sim.Tick(0.1f);
+            Assert.That(sim.Runtime(p).Action, Is.EqualTo(PetAction.Eat));
+            Assert.That(sim.Data.home.bowlFood, Is.EqualTo(5), "phần ăn lấy khỏi bát ngay khi bắt đầu");
+            float start = p.hunger;
+
+            Run(sim, Balance.EatSeconds / 2f, 0.5f);
+            Assert.That(p.hunger - start, Is.EqualTo(Balance.MealHunger / 2f).Within(0.6f));
+            Assert.That(p.GetCounter("meals"), Is.EqualTo(0));
+
+            Run(sim, Balance.EatSeconds / 2f + 1f, 0.5f);
+            Assert.That(p.GetCounter("meals"), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void LiftingBowlMidMeal_StopsEating_KeepsWhatWasEaten()
+        {
+            var sim = NewSim(bowlFood: 6);
+            var p = Pet(sim);
+            p.hunger = 50f;
+            p.x = sim.Data.home.bowlX;
+            for (int i = 0; i < 100 && sim.Runtime(p).Action != PetAction.Eat; i++) sim.Tick(0.1f);
+            Run(sim, 60f, 0.5f);
+            float eaten = p.hunger;
+
+            sim.HoldItem(HomeItem.Bowl, true);
+            sim.Tick(0.5f);
+
+            Assert.That(sim.Runtime(p).Action, Is.Not.EqualTo(PetAction.Eat));
+            Assert.That(eaten, Is.GreaterThan(50f));
+        }
+
+        [Test]
+        public void AddFood_FillsBowl_UpToCapacity()
+        {
+            var sim = NewSim(bowlFood: 0);
+            int cap = sim.Data.home.bowlCapacity;
+            for (int i = 0; i < cap; i++) Assert.That(sim.AddFood(), Is.True);
+            Assert.That(sim.Data.home.bowlFood, Is.EqualTo(cap));
+            Assert.That(sim.AddFood(), Is.False);
+        }
+
+        [Test]
+        public void DebugReset_StartsOverFromEgg_KeepsFurniturePositions()
+        {
+            var sim = NewSim(bowlFood: 1);
+            sim.Data.home.poops.Add(new PoopData { id = 9, x = 50 });
+            sim.PlaceItem(HomeItem.Bath, 200f);
+
+            var egg = sim.DebugResetToEgg();
+
+            Assert.That(sim.Data.pets.Count, Is.EqualTo(1));
+            Assert.That(sim.Data.pets[0], Is.SameAs(egg));
+            Assert.That(egg.stage, Is.EqualTo(Stage.Egg));
+            Assert.That(sim.Data.home.poops.Count, Is.EqualTo(0));
+            Assert.That(sim.Data.home.bowlFood, Is.EqualTo(sim.Data.home.bowlCapacity));
+            Assert.That(sim.Data.home.bathX, Is.EqualTo(200f));
+        }
+
+        [Test]
+        public void EggCounter_AllowsUpToTwelvePets()
+        {
+            var sim = NewSim();
+            while (sim.CanAddEgg) Assert.That(sim.AddEgg(100f), Is.Not.Null);
+            Assert.That(sim.Data.pets.Count, Is.EqualTo(GameSim.MaxPets));
+            Assert.That(sim.AddEgg(100f), Is.Null);
+        }
+
+        [Test]
+        public void Hatching_GivesEachPetAUniqueName()
+        {
+            var sim = NewSim(Stage.Egg);
+            for (int i = 0; i < 5; i++) sim.AddEgg(50f + i * 20f);
+            Run(sim, (float)SpeciesCatalog.Slime.HatchSeconds + 5f, 5f);
+
+            var names = sim.Data.pets.Select(p => p.name).ToList();
+            Assert.That(names.Contains(Names.EggName), Is.False);
+            Assert.That(names.Distinct().Count(), Is.EqualTo(names.Count));
+        }
+
+        [Test]
+        public void Rename_CleansInput_AndRejectsEmptyOrEgg()
+        {
+            var sim = NewSim();
+            var p = Pet(sim);
+
+            Assert.That(sim.Rename(p, "  Bánh   Bao  "), Is.True);
+            Assert.That(p.name, Is.EqualTo("Bánh Bao"));
+            Assert.That(sim.Rename(p, "   "), Is.False);
+            Assert.That(p.name, Is.EqualTo("Bánh Bao"));
+            Assert.That(sim.Rename(p, "Một cái tên rất là dài"), Is.True);
+            Assert.That(p.name.Length, Is.LessThanOrEqualTo(Names.MaxLength));
+
+            var egg = sim.AddEgg(80f);
+            Assert.That(sim.Rename(egg, "Tí"), Is.False);
         }
 
         [Test]

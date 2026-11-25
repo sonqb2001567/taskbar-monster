@@ -15,7 +15,8 @@ namespace TaskbarMonster.EditorTools
     {
         const string ScenePath = "Assets/Scenes/Main.unity";
         const string MarkerPath = "ProjectSettings/TaskbarMonsterSetup.done";
-        const string BuildPath = "Builds/Windows/TaskbarMonster.exe";
+        const string TestBuildPath = "Builds/Test/TaskbarMonster.exe";
+        const string ReleaseBuildPath = "Builds/Release/TaskbarMonster.exe";
 
         static ProjectSetup()
         {
@@ -37,8 +38,15 @@ namespace TaskbarMonster.EditorTools
             Debug.Log("[Setup] Đã áp dụng lại Project Settings.");
         }
 
-        [MenuItem("Taskbar Monster/Build và chạy (Windows)")]
-        static void BuildAndRun()
+        /// <summary>Bản test: có menu Debug ở icon khay và phím Ctrl+Alt+T (định nghĩa TM_DEBUG).</summary>
+        [MenuItem("Taskbar Monster/Build và chạy bản test (Windows)")]
+        static void BuildTest() => Build(TestBuildPath, new[] { "TM_DEBUG" }, autoRun: true);
+
+        /// <summary>Bản phát hành: không có công cụ debug, không tua được thời gian.</summary>
+        [MenuItem("Taskbar Monster/Build bản phát hành (Windows)")]
+        static void BuildRelease() => Build(ReleaseBuildPath, new string[0], autoRun: false);
+
+        static void Build(string path, string[] defines, bool autoRun)
         {
             ApplyPlayerSettings();
             if (!File.Exists(ScenePath)) EnsureScene();
@@ -47,12 +55,14 @@ namespace TaskbarMonster.EditorTools
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
-                locationPathName = BuildPath,
+                locationPathName = path,
                 target = BuildTarget.StandaloneWindows64,
-                options = BuildOptions.AutoRunPlayer
+                extraScriptingDefines = defines,
+                options = autoRun ? BuildOptions.AutoRunPlayer : BuildOptions.ShowBuiltPlayer
             });
             Debug.Log($"[Build] {report.summary.result}: {report.summary.outputPath} " +
-                      $"({report.summary.totalErrors} lỗi, {report.summary.totalTime.TotalSeconds:F0}s)");
+                      $"(define: {string.Join(",", defines)}; {report.summary.totalErrors} lỗi, " +
+                      $"{report.summary.totalTime.TotalSeconds:F0}s)");
         }
 
         [MenuItem("Taskbar Monster/Mở Player.log")]
@@ -72,7 +82,9 @@ namespace TaskbarMonster.EditorTools
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultScreenWidth = 800;
             PlayerSettings.defaultScreenHeight = 160;
-            PlayerSettings.resizableWindow = false;
+            // Cho Unity theo kích thước cửa sổ khi game tự đổi cỡ (giãn dải khi mở khung).
+            // Người chơi vẫn không kéo giãn được vì WindowService bỏ viền cửa sổ (WS_POPUP).
+            PlayerSettings.resizableWindow = true;
             PlayerSettings.runInBackground = true;
             PlayerSettings.visibleInBackground = true;
             PlayerSettings.allowFullscreenSwitch = false;

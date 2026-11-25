@@ -12,6 +12,7 @@ namespace TaskbarMonster.View
     ///   - Bấm rồi thả ngay: thú nhảy lên.
     ///   - Rê chuột qua lại trên thú (không bấm): xoa đầu (sim.Pet).
     ///   - Bấm vào mộ: nhận trứng mới (sim.ReplaceDead).
+    ///   - Chuột phải: mở khung thông tin chi tiết (sự kiện InfoRequested).
     /// </summary>
     [DefaultExecutionOrder(-10)] // xử lý chuột trước bát ăn, phân… nằm phía dưới
     public class PetView : MonoBehaviour
@@ -20,11 +21,24 @@ namespace TaskbarMonster.View
 
         const float Gravity = 2400f;   // px/s² ở tỉ lệ 4
         const float JumpSpeed = 520f;
+        const float LaneRise = 2f;     // lớp sau cao hơn lớp trước bao nhiêu pixel ảnh
+        const int FrontOrder = 5, BackOrder = 0; // lớp sau vẽ sau cả đồ đạc (bồn = 1, bát = 2)
+        static readonly Color BackTint = new Color(0.86f, 0.86f, 0.9f, 1f); // lớp sau tối đi chút cho có chiều sâu
 
         public PetData Data { get; private set; }
         public Mode CurrentMode { get; private set; }
         public bool Hovered { get; private set; }
         public Bounds VisualBounds => sr.bounds;
+
+        /// <summary>Người chơi chuột phải vào một con thú.</summary>
+        public static event Action<PetData> InfoRequested;
+
+        static readonly System.Collections.Generic.Dictionary<string, PetView> Views =
+            new System.Collections.Generic.Dictionary<string, PetView>();
+
+        /// <summary>View đang hiển thị một con thú (null nếu không có).</summary>
+        public static PetView Find(PetData pet) =>
+            pet != null && Views.TryGetValue(pet.id, out var v) && v != null ? v : null;
 
         GameSim sim;
         SpriteRenderer sr;
@@ -33,6 +47,9 @@ namespace TaskbarMonster.View
         Vector2 grabOffset, downPos;
         bool dragMoved;
         float vy, squash, pop;
+        float lane;                // 0..1, trượt dần khi thú đổi lớp
+        static int nextIndex;
+        int index;                 // thứ tự cố định để các con cùng lớp không nhấp nháy đè nhau
         Func<Vector2, bool> hitTest;
 
         // Nhận diện "xoa đầu": số lần đổi hướng rê chuột trong một khoảng thời gian
@@ -56,9 +73,12 @@ namespace TaskbarMonster.View
             Data = data;
             sr = GetComponent<SpriteRenderer>();
             sr.sortingOrder = 5;
-            pos = new Vector2(PixelGrid.ToScreen(data.x), GroundView.FloorScreenY);
+            lane = data.lane;
+            index = nextIndex++;
+            pos = new Vector2(PixelGrid.ToScreen(data.x), GroundView.FloorScreenY + lane * LaneRise * PixelGrid.Scale);
             hitTest = p => ContainsPadded(p, 4f);
             HitRegistry.Register(hitTest);
+            Views[data.id] = this;
             hud = gameObject.AddComponent<PetHud>();
             hud.Init(this, sim);
             UpdateSprite(sim.Runtime(data));
@@ -66,6 +86,7 @@ namespace TaskbarMonster.View
 
         void OnDestroy()
         {
+            if (Data != null && Views.TryGetValue(Data.id, out var v) && v == this) Views.Remove(Data.id);
             HitRegistry.Unregister(hitTest);
             if (CurrentMode == Mode.Dragged) HitRegistry.CaptureCount--;
         }
@@ -87,7 +108,12 @@ namespace TaskbarMonster.View
                     break;
                 case SimEventType.Bathed:
                 case SimEventType.Ate:
+                case SimEventType.BallKicked:
                     squash = 0.15f;
+                    break;
+                case SimEventType.Startled:
+                case SimEventType.Shoved:
+                    pop = 0.3f; // giật nảy mình / bị đẩy
                     break;
             }
             hud.OnSimEvent(e);
@@ -102,6 +128,12 @@ namespace TaskbarMonster.View
 
             UpdateSprite(rt);
             Hovered = ContainsPadded(mouse, 2f);
+
+            if (CurrentMode == Mode.Sim && InputBridge.RightDown && !InputBridge.Consumed && Hovered)
+            {
+                InputBridge.Consume();
+                InfoRequested?.Invoke(Data);
+            }
 
             if (CurrentMode == Mode.Sim && InputBridge.Down && !InputBridge.Consumed && Hovered)
             {
@@ -145,14 +177,20 @@ namespace TaskbarMonster.View
                     break;
 
                 default:
-                    pos = new Vector2(PixelGrid.ToScreen(Data.x), GroundView.FloorScreenY);
+                    lane = Mathf.MoveTowards(lane, Data.lane, dt * 2f); // đổi lớp trong nửa giây
+                    pos = new Vector2(PixelGrid.ToScreen(Data.x), GroundView.FloorScreenY + lane * LaneRise * s);
                     break;
             }
+            if (CurrentMode != Mode.Sim) lane = 0f; // đang cầm / rơi: luôn ở trước
+            sr.sortingOrder = lane > 0.5f ? BackOrder : FrontOrder;
+            sr.color = Color.Lerp(Color.white, BackTint, lane);
 
             // Giữ trong dải
             float halfW = sr.sprite.rect.width * s * 0.5f;
             float floor = GroundView.FloorScreenY;
-            float maxY = Mathf.Max(floor, Screen.height - sr.sprite.rect.height * s * 1.2f);
+            if (CurrentMode == Mode.Sim) floor += lane * LaneRise * s;
+            // Chỉ trong dải gốc: phần cửa sổ phía trên dành cho khung giao diện
+            float maxY = Mathf.Max(floor, WindowService.BaseHeight - sr.sprite.rect.height * s * 1.2f);
             pos.x = Mathf.Clamp(pos.x, halfW, Mathf.Max(halfW, Screen.width - halfW));
             pos.y = Mathf.Clamp(pos.y, floor, maxY);
 
@@ -165,16 +203,29 @@ namespace TaskbarMonster.View
             Animate(rt, dt, s);
         }
 
+        /// <summary>Cho thú (thường là trứng mới lấy) rơi từ trên xuống thay vì hiện ra tại chỗ.</summary>
+        public void DropIn()
+        {
+            if (CurrentMode == Mode.Dragged) return;
+            pos = new Vector2(PixelGrid.ToScreen(Data.x), WindowService.BaseHeight);
+            vy = 0f;
+            CurrentMode = Mode.Falling;
+            sim.PickUp(Data);
+        }
+
         void UpdateSprite(PetRuntime rt)
         {
             Sprite sprite;
+            // Ngáp: nhắm mắt ở đoạn giữa cái ngáp
+            bool closed = Data.asleep || (rt.Action == PetAction.Emote && rt.Emote == EmoteKind.Yawn
+                                          && rt.Timer < GameSim.EmoteSeconds(EmoteKind.Yawn) - 0.4f && rt.Timer > 0.5f);
             if (Data.dead) sprite = PixelSprites.Grave;
             else switch (Data.stage)
             {
                 case Stage.Egg: sprite = PixelSprites.Egg; break;
-                case Stage.Baby: sprite = PixelSprites.Slime(10, 8, Data.asleep); break;
-                case Stage.Teen: sprite = PixelSprites.Slime(13, 11, Data.asleep); break;
-                default: sprite = PixelSprites.Slime(16, 14, Data.asleep); break;
+                case Stage.Baby: sprite = PixelSprites.Slime(10, 8, closed); break;
+                case Stage.Teen: sprite = PixelSprites.Slime(13, 11, closed); break;
+                default: sprite = PixelSprites.Slime(16, 14, closed); break;
             }
             if (sr.sprite != sprite) sr.sprite = sprite;
         }
@@ -215,7 +266,7 @@ namespace TaskbarMonster.View
 
         void Animate(PetRuntime rt, float dt, float s)
         {
-            float t = Time.time, sx = 1f, sy = 1f, offsetY = 0f, angle = 0f;
+            float t = Time.time, sx = 1f, sy = 1f, offsetX = 0f, offsetY = 0f, angle = 0f;
 
             if (CurrentMode == Mode.Dragged) { sy = 1.15f; sx = 0.88f; }
             else if (CurrentMode == Mode.Falling) { sy = 1.08f; sx = 0.94f; }
@@ -232,11 +283,63 @@ namespace TaskbarMonster.View
                     case PetAction.Wander:
                     case PetAction.GoEat:
                     case PetAction.Beg when !rt.Arrived:
+                    case PetAction.Hide when !rt.Arrived:
+                    case PetAction.WaitTurn when !rt.Arrived:
                         sy = 1f + 0.06f * Mathf.Sin(t * 12f);
                         sx = 2f - sy;
                         break;
                     case PetAction.Beg:
                         offsetY = Mathf.Abs(Mathf.Sin(t * 6f)) * 2f * s; // nhún nhảy đòi ăn
+                        break;
+                    case PetAction.PlayToy when !rt.Arrived:
+                    case PetAction.Socialize when !rt.Arrived:
+                    case PetAction.Flee when !rt.Arrived:
+                        // chạy: nhún nhanh và nảy nhẹ
+                        sy = 1f + 0.08f * Mathf.Sin(t * 18f);
+                        sx = 2f - sy;
+                        offsetY = Mathf.Abs(Mathf.Sin(t * 9f)) * 1f * s;
+                        break;
+                    case PetAction.PlayTogether:
+                    {
+                        // hai con nhảy lệch nhịp nhau
+                        float phase = (Data.id.GetHashCode() & 1) * Mathf.PI * 0.5f;
+                        float j = Mathf.Abs(Mathf.Sin(t * 7f + phase));
+                        offsetY = j * 3f * s;
+                        sy = 1f + 0.1f * (j - 0.5f);
+                        sx = 2f - sy;
+                        break;
+                    }
+                    case PetAction.Growl:
+                        // xù lên và rung
+                        sx = 1.1f;
+                        sy = 0.92f;
+                        offsetX = Mathf.Sign(Mathf.Sin(t * 60f)) * 0.5f * s;
+                        break;
+                    case PetAction.Tease when !rt.Arrived:
+                        sy = 1f + 0.08f * Mathf.Sin(t * 18f);
+                        sx = 2f - sy;
+                        offsetY = Mathf.Abs(Mathf.Sin(t * 9f)) * 1f * s;
+                        break;
+                    case PetAction.Tease:
+                    {
+                        // nhảy chồm tới chọc rồi lùi lại
+                        float k = Mathf.Abs(Mathf.Sin(t * 10f));
+                        offsetY = k * 2f * s;
+                        offsetX = rt.Dir * k * 1.5f * s;
+                        break;
+                    }
+                    case PetAction.WaitTurn when rt.Arrived:
+                        // đứng chờ, nhấp nhổm ngó bát
+                        sy = 1f + 0.04f * Mathf.Sin(t * 5f);
+                        sx = 2f - sy;
+                        break;
+                    case PetAction.Emote:
+                        AnimateEmote(rt, t, s, ref sx, ref sy, ref offsetX, ref offsetY, ref angle);
+                        break;
+                    case PetAction.Hide when rt.Arrived:
+                        // nép mình, run nhẹ
+                        sy = 0.8f;
+                        sx = 1.12f + 0.02f * Mathf.Sin(t * 25f);
                         break;
                     case PetAction.Eat:
                         sy = 1f - 0.12f * Mathf.Abs(Mathf.Sin(t * 10f));
@@ -275,10 +378,54 @@ namespace TaskbarMonster.View
                 sy += k;
             }
 
-            transform.position = new Vector3(Mathf.Round(pos.x), Mathf.Round(pos.y + offsetY), 0f);
+            // z cố định theo thứ tự tạo: các con cùng lớp luôn đè nhau theo một thứ tự, không nhấp nháy
+            transform.position = new Vector3(Mathf.Round(pos.x + offsetX), Mathf.Round(pos.y + offsetY), -0.001f * (index % 1000));
             transform.localScale = new Vector3(sx * s, sy * s, 1f);
             transform.localEulerAngles = new Vector3(0f, 0f, angle);
-            if (rt.Action != PetAction.Held) sr.flipX = rt.Dir < 0;
+            if (rt.Action == PetAction.Emote && rt.Emote == EmoteKind.LookAround)
+                sr.flipX = Mathf.Repeat(rt.Timer, 1.2f) < 0.6f; // ngó trái, ngó phải
+            else if (rt.Action != PetAction.Held)
+                sr.flipX = rt.Dir < 0;
+        }
+
+        /// <summary>Hoạt ảnh biểu cảm lúc rảnh. Thời gian lấy theo rt.Timer (đếm ngược) để mỗi lần diễn giống nhau.</summary>
+        static void AnimateEmote(PetRuntime rt, float t, float s, ref float sx, ref float sy, ref float offsetX, ref float offsetY, ref float angle)
+        {
+            float dur = GameSim.EmoteSeconds(rt.Emote);
+            float u = Mathf.Clamp01(1f - rt.Timer / dur); // 0 -> 1 trong suốt biểu cảm
+            switch (rt.Emote)
+            {
+                case EmoteKind.Yawn:
+                    // vươn cao lên từ từ rồi xẹp xuống
+                    float stretch = Mathf.Sin(u * Mathf.PI);
+                    sy = 1f + 0.18f * stretch;
+                    sx = 1f - 0.08f * stretch;
+                    break;
+                case EmoteKind.Scratch:
+                    // nghiêng người gãi lia lịa
+                    angle = 8f + 5f * Mathf.Sin(t * 28f);
+                    sy = 0.95f;
+                    sx = 1.04f;
+                    break;
+                case EmoteKind.LookAround:
+                    sy = 1f + 0.03f * Mathf.Sin(t * 3f);
+                    sx = 2f - sy;
+                    break;
+                case EmoteKind.Bounce:
+                    // ba cú nhún nhảy vui vẻ
+                    float hop = Mathf.Abs(Mathf.Sin(u * Mathf.PI * 3f));
+                    offsetY = hop * 3f * s;
+                    sy = 1f + 0.1f * (hop - 0.5f);
+                    sx = 2f - sy;
+                    break;
+                case EmoteKind.Stomp:
+                    // dậm chân hai cái, rung nhẹ
+                    float pulse = Mathf.Abs(Mathf.Sin(u * Mathf.PI * 2f));
+                    sy = 1f - 0.14f * pulse;
+                    sx = 1f + 0.12f * pulse;
+                    offsetX = Mathf.Sign(Mathf.Sin(t * 50f)) * 0.5f * s * pulse;
+                    break;
+            }
         }
     }
 }

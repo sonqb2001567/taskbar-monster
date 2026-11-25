@@ -25,27 +25,50 @@ namespace TaskbarMonster.Persistence
         public string MainPath => Path.Combine(dir, "save.json");
         string BackupPath(int i) => Path.Combine(dir, $"save.bak{i}.json");
 
-        /// <summary>Trả về null nếu chưa có save nào đọc được (lần đầu chơi).</summary>
+        /// <summary>
+        /// Trả về null khi chưa có save (lần đầu chơi, hoặc người chơi đã xoá save.json để chơi lại).
+        /// Bản sao lưu CHỈ được dùng khi save.json còn đó nhưng hỏng; nếu save.json không tồn tại
+        /// thì bắt đầu game mới, không "hồi sinh" thú cũ từ bản sao lưu.
+        /// </summary>
         public SaveData Load()
         {
-            for (int i = 0; i <= BackupCount; i++)
+            LoadedFromBackup = false;
+            if (!File.Exists(MainPath)) return null;
+
+            if (TryRead(MainPath, out var data)) return data;
+
+            for (int i = 1; i <= BackupCount; i++)
             {
-                string path = i == 0 ? MainPath : BackupPath(i);
-                if (!File.Exists(path)) continue;
-                try
-                {
-                    var data = JsonUtility.FromJson<SaveData>(File.ReadAllText(path));
-                    if (data == null || data.pets == null || data.home == null) throw new InvalidDataException("thiếu dữ liệu");
-                    if (i > 0) Debug.LogWarning($"[Save] Save chính hỏng, đã khôi phục từ {Path.GetFileName(path)}");
-                    Migrate(data);
-                    return data;
-                }
-                catch (Exception e)
-                {
-                    Debug.LogWarning($"[Save] Không đọc được {Path.GetFileName(path)}: {e.Message}");
-                }
+                string path = BackupPath(i);
+                if (!File.Exists(path) || !TryRead(path, out data)) continue;
+                Debug.LogWarning($"[Save] save.json hỏng, đã khôi phục từ {Path.GetFileName(path)}");
+                LoadedFromBackup = true;
+                return data;
             }
+
+            Debug.LogError("[Save] save.json hỏng và không bản sao lưu nào đọc được, bắt đầu game mới");
             return null;
+        }
+
+        /// <summary>Lần Load gần nhất phải dùng bản sao lưu (save.json hỏng).</summary>
+        public bool LoadedFromBackup { get; private set; }
+
+        static bool TryRead(string path, out SaveData data)
+        {
+            data = null;
+            try
+            {
+                data = JsonUtility.FromJson<SaveData>(File.ReadAllText(path));
+                if (data == null || data.pets == null || data.home == null) throw new InvalidDataException("thiếu dữ liệu");
+                Migrate(data);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[Save] Không đọc được {Path.GetFileName(path)}: {e.Message}");
+                data = null;
+                return false;
+            }
         }
 
         /// <summary>Gọi một lần sau khi load thành công: bak2->bak3, bak1->bak2, save->bak1.</summary>
@@ -84,6 +107,14 @@ namespace TaskbarMonster.Persistence
             // Save tạo trước khi đồ đạc kéo thả được không có toạ độ
             if (data.home.bowlX <= 0f) data.home.bowlX = HomeData.DefaultBowlX;
             if (data.home.bathX <= 0f) data.home.bathX = HomeData.DefaultBathX;
+            if (data.home.sackX <= 0f) data.home.sackX = HomeData.DefaultSackX;
+            if (data.home.ballX <= 0f) data.home.ballX = HomeData.DefaultBallX; // có từ M2
+            if (data.home.poops == null) data.home.poops = new System.Collections.Generic.List<PoopData>();
+            foreach (var p in data.pets)
+            {
+                if (p.counters == null) p.counters = new System.Collections.Generic.List<Counter>();
+                if (p.relations == null) p.relations = new System.Collections.Generic.List<Relation>();
+            }
         }
     }
 }

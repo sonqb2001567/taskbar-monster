@@ -8,8 +8,11 @@ namespace TaskbarMonster.Platform
     /// </summary>
     public static class PixelGrid
     {
-        /// <summary>Chiều cao dải game tính bằng pixel ảnh.</summary>
-        public const int StripArtHeight = 40;
+        /// <summary>
+        /// Chiều cao dải game tính bằng pixel ảnh. Đủ cho: nền cỏ (2) + thú lớn (14) +
+        /// bong bóng (1 + 9), và bảng chỉ số cao 33.
+        /// </summary>
+        public const int StripArtHeight = 35;
 
         static int scale;
 
