@@ -36,6 +36,11 @@ namespace TaskbarMonster
         HomeView home;
         PetInfoPanel infoPanel;
         EggShopPanel eggShop;
+        QuestPanel quests;
+        CatalogPanel catalog;
+        SettingsPanel settings;
+        GuidePanel guide;
+        ToyTrayPanel toyTray;
         SpriteRenderer speedIcon;
         readonly Dictionary<string, PetView> petViews = new Dictionary<string, PetView>();
         readonly List<string> staleViews = new List<string>();
@@ -46,7 +51,8 @@ namespace TaskbarMonster
             // Cửa sổ cao sẵn đủ chỗ cho khung lớn nhất NGAY TỪ ĐẦU (trước khi WindowService đặt cửa
             // sổ lần đầu). Mở/đóng khung về sau chỉ là vẽ hay không vẽ, không đổi cỡ cửa sổ — đổi cỡ
             // làm Unity tạo lại bộ đệm hình và gây giật. Phần cao thêm trong suốt, click xuyên qua.
-            WindowService.RequestedHeight = Mathf.Max(PetInfoPanel.TopWhenOpen, EggShopPanel.TopWhenOpen);
+            WindowService.RequestedHeight = Mathf.Max(
+                PetInfoPanel.TopWhenOpen, TrayPanel.TopWhenOpen);
 
             saves = new SaveService();
             var data = saves.Load();
@@ -65,6 +71,7 @@ namespace TaskbarMonster
             Sim = new GameSim(data, Environment.TickCount);
             GroundView.Create(transform);
             home = HomeView.Create(transform, Sim);
+            SoundFx.Create(transform);
 
             var go = new GameObject("SpeedIcon", typeof(SpriteRenderer));
             go.transform.SetParent(transform, false);
@@ -75,38 +82,125 @@ namespace TaskbarMonster
             SyncPetViews();
 
             infoPanel = PetInfoPanel.Create(transform, Sim);
-            eggShop = EggShopPanel.Create(transform, Sim);
+            eggShop = TrayPanel.Create<EggShopPanel>(transform, Sim, 50);
             eggShop.EggTaken += TakeEgg;
+            quests = TrayPanel.Create<QuestPanel>(transform, Sim, 50);
+            catalog = TrayPanel.Create<CatalogPanel>(transform, Sim, 50);
+            settings = TrayPanel.Create<SettingsPanel>(transform, Sim, 50);
+            settings.Changed += OnSettingsChanged;
+            guide = TrayPanel.Create<GuidePanel>(transform, Sim, 50);
+            toyTray = TrayPanel.Create<ToyTrayPanel>(transform, Sim, 50);
+            // Vòng chuyển bảng: Hướng dẫn ⇄ Cài đặt ⇄ Quầy trứng ⇄ Khay đồ chơi ⇄ Nhiệm vụ ⇄ Sổ tay ⇄ (Hướng dẫn)
+            TrayPanel[] ring = { guide, settings, eggShop, toyTray, quests, catalog };
+            for (int i = 0; i < ring.Length; i++)
+            {
+                ring[i].Next = ring[(i + 1) % ring.Length];
+                ring[i].Prev = ring[(i + ring.Length - 1) % ring.Length];
+            }
+            ApplySettings();
+
+            // Lần đầu chơi: tự mở bảng Hướng dẫn một lần
+            if (!Sim.Data.settings.seenGuide)
+            {
+                Sim.Data.settings.seenGuide = true;
+                guide.Open();
+            }
             PetView.InfoRequested += OnInfoRequested;
             WindowService.TrayCommandReceived += OnTrayCommand;
+            home.SignTapped += () => SetMinimized(!minimized);
+            if (Sim.Data.settings.minimized) SetMinimized(true); // mở game lại vẫn đang thu nhỏ
 #if !TM_DEBUG_TOOLS
             timeScale = 1f; // bản phát hành không cho tua thời gian
 #endif
         }
 
+        bool minimized;
+        bool hatchedWhileMinimized; // trứng nở / thú mất trong lúc thu nhỏ: báo "!" tới khi mở lại
+
+        /// <summary>
+        /// Thu dải về tấm bảng nhỏ (hoặc mở lại). Khác "Ẩn thú" ở khay: cửa sổ vẫn hiện, camera chỉ vẽ
+        /// tấm bảng, chuột chỉ còn tác dụng trên tấm bảng, phần còn lại của dải click xuyên qua.
+        /// Game vẫn chạy bình thường bên dưới.
+        /// </summary>
+        void SetMinimized(bool on)
+        {
+            SoundFx.Play(on ? Sfx.Minimize : Sfx.Restore);
+            minimized = on;
+            Sim.Data.settings.minimized = on;
+            if (on) CloseAllPanels();
+            else hatchedWhileMinimized = false;
+            home.Minimized = on;
+            InputBridge.Muted = on;
+            HitRegistry.Exclusive = on ? home.SignHit : null;
+            StripCamera.SetMiniMode(on);
+            FramePacer.Minimized = on;
+            Debug.Log($"[Game] {(on ? "Thu nhỏ dải về tấm bảng" : "Mở lại dải")}");
+        }
+
         void OnDestroy()
         {
+            InputBridge.Muted = false;
+            HitRegistry.Exclusive = null;
             PetView.InfoRequested -= OnInfoRequested;
             WindowService.TrayCommandReceived -= OnTrayCommand;
         }
 
         void OnInfoRequested(PetData pet)
         {
-            eggShop.Close();
+            CloseAllPanels();
             infoPanel.Open(pet);
+        }
+
+        /// <summary>Mỗi lúc chỉ mở một khung, để không khung nào che khung nào.</summary>
+        void CloseAllPanels()
+        {
+            if (infoPanel.IsOpen) infoPanel.Close();
+            if (eggShop.IsOpen) eggShop.Close();
+            if (quests.IsOpen) quests.Close();
+            if (catalog.IsOpen) catalog.Close();
+            if (settings.IsOpen) settings.Close();
+            if (guide.IsOpen) guide.Close();
+            if (toyTray.IsOpen) toyTray.Close();
         }
 
         void OnTrayCommand(TrayCommand cmd)
         {
-            if (cmd == TrayCommand.OpenEggShop)
+            // Mở một bảng từ menu khay khi dải đang thu nhỏ: mở lại dải trước, kẻo bảng không thấy được
+            bool opensPanel = cmd == TrayCommand.OpenEggShop || cmd == TrayCommand.OpenQuests || cmd == TrayCommand.OpenCatalog
+                || cmd == TrayCommand.OpenSettings || cmd == TrayCommand.OpenGuide || cmd == TrayCommand.OpenToyTray;
+            if (minimized && opensPanel) SetMinimized(false);
+            switch (cmd)
             {
-                infoPanel.Close();
-                eggShop.Open();
-                return;
+                case TrayCommand.OpenEggShop: CloseAllPanels(); eggShop.Open(); return;
+                case TrayCommand.OpenQuests: CloseAllPanels(); quests.Open(); return;
+                case TrayCommand.OpenCatalog: CloseAllPanels(); catalog.Open(); return;
+                case TrayCommand.OpenSettings: CloseAllPanels(); settings.Open(); return;
+                case TrayCommand.OpenGuide: CloseAllPanels(); guide.Open(); return;
+                case TrayCommand.OpenToyTray: CloseAllPanels(); toyTray.Open(); return;
+                case TrayCommand.ToggleFocus:
+                    Sim.Data.settings.focusMode = !Sim.Data.settings.focusMode;
+                    OnSettingsChanged(true);
+                    return;
             }
 #if TM_DEBUG_TOOLS
             OnDebugCommand(cmd);
 #endif
+        }
+
+        void OnSettingsChanged(bool save)
+        {
+            ApplySettings();
+            if (save) SaveNow();
+        }
+
+        /// <summary>Áp dụng cài đặt: dấu tích trong menu khay, âm lượng (tập trung = tắt tiếng).</summary>
+        void ApplySettings()
+        {
+            var st = Sim.Data.settings;
+            WindowService.SetFocusModeMark(st.focusMode);
+            // Tập trung không tắt hẳn loa: tiếng cảnh báo sức khỏe vẫn kêu (SoundFx tự lọc)
+            AudioListener.volume = Mathf.Clamp01(st.volume);
+            SoundFx.FocusMode = st.focusMode;
         }
 
         [ContextMenu("Mở quầy trứng")]
@@ -115,7 +209,7 @@ namespace TaskbarMonster
         /// <summary>Lấy trứng từ quầy: đặt ở chỗ thoáng nhất và cho rơi từ trên xuống.</summary>
         void TakeEgg(string speciesId)
         {
-            var egg = Sim.AddEgg(FindFreeSpot());
+            var egg = Sim.AddEgg(FindFreeSpot(), speciesId);
             if (egg == null) return;
             DispatchEvents(); // tạo PetView cho quả trứng ngay
             if (petViews.TryGetValue(egg.id, out var view)) view.DropIn();
@@ -149,6 +243,7 @@ namespace TaskbarMonster
             Sim.RoomWidth = PixelGrid.RoomWidthArt;
             Sim.Tick(Time.deltaTime * Mathf.Max(0f, timeScale));
             DispatchEvents();
+            if (minimized) home.SignAlert = hatchedWhileMinimized || Sim.AnyPetNeedsHelp();
 
 
             if ((autosaveTimer += Time.unscaledDeltaTime) >= autosaveSeconds)
@@ -164,6 +259,30 @@ namespace TaskbarMonster
         }
 
         void OnApplicationQuit() => SaveNow();
+
+        /// <summary>Tiếng cho sự kiện của Core (SoundFx lo khoảng nghỉ và chế độ tắt tiếng).</summary>
+        static void PlaySound(SimEvent e)
+        {
+            switch (e.Type)
+            {
+                case SimEventType.Hatched: SoundFx.Play(Sfx.Hatch); break;
+                case SimEventType.Evolved: SoundFx.Play(e.Pet != null && e.Pet.stage == Stage.Alpha ? Sfx.Alpha : Sfx.Evolve); break;
+                case SimEventType.Ate: SoundFx.Play(Sfx.Eat, 0.7f); break;
+                case SimEventType.PoopCleaned: SoundFx.Play(Sfx.Clean); break;
+                case SimEventType.Bathed: SoundFx.Play(Sfx.Splash); break;
+                case SimEventType.Petted: SoundFx.Play(Sfx.Pop, 0.7f); break;
+                case SimEventType.FoodAdded: SoundFx.Play(Sfx.Pour); break;
+                case SimEventType.HealthLow: SoundFx.Play(Sfx.Warn); break;
+                case SimEventType.HealthCritical: SoundFx.Play(Sfx.Alert); break; // khẩn: kêu cả khi tập trung
+                case SimEventType.Died: SoundFx.Play(Sfx.Died); break;
+                case SimEventType.Growled: SoundFx.Play(Sfx.Growl); break;
+                case SimEventType.BallKicked: SoundFx.Play(Sfx.Kick, 0.7f); break;
+                case SimEventType.PinwheelSpun:
+                case SimEventType.MillSpun: SoundFx.Play(Sfx.Spin); break;
+                case SimEventType.QuestCompleted: SoundFx.Play(Sfx.Quest); break;
+                case SimEventType.Sulked: SoundFx.Play(Sfx.Hmph, 0.7f); break;
+            }
+        }
 
         void SaveNow()
         {
@@ -199,8 +318,22 @@ namespace TaskbarMonster
                     Debug.Log($"[Game] {e} (stage {e.Pet?.stage}, {Sim.Data.playSeconds / 3600.0:F2} giờ chơi)");
                     break;
             }
-            if (e.Type == SimEventType.BallKicked) home.OnSimEvent(e);
-            if (e.Pet != null && petViews.TryGetValue(e.Pet.id, out var view)) view.OnSimEvent(e);
+            PlaySound(e);
+            if (minimized && (e.Type == SimEventType.Hatched || e.Type == SimEventType.Died))
+                hatchedWhileMinimized = true;
+            if (e.Type == SimEventType.QuestCompleted)
+                Debug.Log($"[Game] Hoàn thành nhiệm vụ, giỏ thức ăn hiếm: {Sim.Data.home.rareFood}");
+            if (e.Type == SimEventType.BallKicked || e.Type == SimEventType.QuestCompleted || e.Type == SimEventType.PinwheelSpun
+                || e.Type == SimEventType.MillSpun) home.OnSimEvent(e);
+            if (e.Pet != null && petViews.TryGetValue(e.Pet.id, out var view))
+            {
+                view.OnSimEvent(e);
+                if (e.Type == SimEventType.Evolved && e.Pet.stage == Stage.Alpha)
+                {
+                    var b = view.VisualBounds;
+                    home.CelebrateAt(new Vector2(b.center.x, b.min.y)); // lên Alpha: toả khói lấp lánh
+                }
+            }
         }
 
         void SyncPetViews()
@@ -232,6 +365,15 @@ namespace TaskbarMonster
                 case TrayCommand.DebugSpeed1: SetSpeed(1f); break;
                 case TrayCommand.DebugSpeed60: SetSpeed(60f); break;
                 case TrayCommand.DebugSpeed600: SetSpeed(600f); break;
+                case TrayCommand.DebugAddRareFood:
+                    Sim.Data.home.rareFood += 3;
+                    Debug.Log("[Debug] +3 thức ăn hiếm");
+                    break;
+                case TrayCommand.DebugRerollQuests:
+                    Sim.DebugRerollQuests();
+                    DispatchEvents();
+                    Debug.Log("[Debug] Đã đổi bộ nhiệm vụ hôm nay");
+                    break;
             }
         }
 

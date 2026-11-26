@@ -114,11 +114,15 @@ namespace TaskbarMonster.View
         }
 
         /// <summary>Vẽ sprite pixel art (pivot giữa đáy) với hệ số phóng theo điểm giao diện.</summary>
-        public void DrawSprite(Sprite sprite, int centerX, int bottomY, int scale = 1, int layer = 1)
+        public void DrawSprite(Sprite sprite, int centerX, int bottomY, int scale = 1, int layer = 1) =>
+            DrawSprite(sprite, centerX, bottomY, Color.white, scale, layer);
+
+        /// <summary>Như trên, nhân màu (màu đen = bóng đen cho ô chưa mở).</summary>
+        public void DrawSprite(Sprite sprite, int centerX, int bottomY, Color tint, int scale = 1, int layer = 1)
         {
             var sr = Next(layer);
             sr.sprite = sprite;
-            sr.color = Color.white;
+            sr.color = tint;
             sr.transform.position = new Vector3(origin.x + centerX * u, origin.y + bottomY * u, 0f);
             sr.transform.localScale = new Vector3(u * scale, u * scale, 1f);
         }
@@ -134,7 +138,67 @@ namespace TaskbarMonster.View
 
             if (!enabled || !InputBridge.Down || InputBridge.Consumed || !r.Contains(InputBridge.Position)) return false;
             InputBridge.Consume();
+            SoundFx.Play(Sfx.Click);
             return true;
+        }
+
+        /// <summary>Thẻ trang: thẻ đang mở tô xanh, không bấm được; thẻ khác tối, bấm để chuyển.</summary>
+        public bool Tab(int x, int y, int w, int h, string label, bool active, int layer = 1)
+        {
+            var r = new Rect(origin.x + x * u, origin.y + y * u, w * u, h * u);
+            bool hover = !active && r.Contains(InputBridge.Position);
+            if (active) Rect(x, y, w, h, ButtonColor, layer);
+            else Frame(x, y, w, h, hover ? ButtonDisabledColor : Field, PanelEdge, layer);
+            int tw = PixelText.Measure(label);
+            Text(label, x + (w - tw) / 2, y + (h - 7) / 2 + PixelFontRaster.BaselineFromBottom, active || hover ? Ink : InkDim, layer + 1);
+            if (active || !InputBridge.Down || InputBridge.Consumed || !r.Contains(InputBridge.Position)) return false;
+            InputBridge.Consume();
+            SoundFx.Play(Sfx.Click);
+            return true;
+        }
+
+        /// <summary>Ô tích + nhãn; bấm vào ô hoặc nhãn để đổi. Trả về giá trị mới.</summary>
+        public bool Toggle(int x, int y, string label, bool value, int layer = 1)
+        {
+            int tw = PixelText.Measure(label);
+            var r = new Rect(origin.x + x * u, origin.y + y * u, (11 + 4 + tw) * u, 11 * u);
+            bool hover = r.Contains(InputBridge.Position);
+            Frame(x, y, 11, 11, Field, hover ? ButtonHoverColor : PanelEdge, layer);
+            if (value) Rect(x + 3, y + 3, 5, 5, ButtonHoverColor, layer + 1);
+            Text(label, x + 15, y + PixelFontRaster.BaselineFromBottom + 1, Ink, layer + 1);
+            if (!InputBridge.Down || InputBridge.Consumed || !r.Contains(InputBridge.Position)) return value;
+            InputBridge.Consume();
+            SoundFx.Play(Sfx.Click);
+            return !value;
+        }
+
+        /// <summary>
+        /// Thanh trượt 0..1. Bấm vào thanh rồi kéo; dragging do nơi gọi giữ giữa các frame.
+        /// Trả về giá trị mới.
+        /// </summary>
+        public float Slider(int x, int y, int w, float value, ref bool dragging, int layer = 1)
+        {
+            var r = new Rect(origin.x + (x - 2) * u, origin.y + (y - 3) * u, (w + 4) * u, 11 * u);
+            if (InputBridge.Down && !InputBridge.Consumed && r.Contains(InputBridge.Position))
+            {
+                InputBridge.Consume();
+                dragging = true;
+                HitRegistry.CaptureCount++;
+            }
+            if (dragging)
+            {
+                value = Mathf.Clamp01((ToUi(InputBridge.Position).x - x) / w);
+                if (!InputBridge.Held)
+                {
+                    dragging = false;
+                    HitRegistry.CaptureCount--;
+                }
+            }
+            Rect(x, y + 1, w, 3, new Color32(70, 78, 92, 255), layer);
+            int fw = Mathf.RoundToInt(w * value);
+            Rect(x, y + 1, fw, 3, ButtonColor, layer + 1);
+            Rect(x + fw - 2, y - 1, 4, 7, dragging ? ButtonHoverColor : Ink, layer + 2); // núm kéo
+            return value;
         }
 
         /// <summary>Thanh chỉ số 0..100.</summary>

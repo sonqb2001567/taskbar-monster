@@ -20,7 +20,7 @@ namespace TaskbarMonster.Core
 
         void TickBall(float dt)
         {
-            if (BallHeld || BallVx == 0f) return;
+            if (BallHeld || BallVx == 0f || Data.home.ballStored) return;
             var home = Data.home;
             home.ballX += BallVx * dt;
             float lo = BallHalfWidth, hi = Math.Max(lo, RoomWidth - BallHalfWidth);
@@ -35,8 +35,10 @@ namespace TaskbarMonster.Core
         public void ThrowBall(float x, float vx)
         {
             BallHeld = false;
+            heldBallX = -1f;
             Data.home.ballX = Clamp(x, BallHalfWidth, Math.Max(BallHalfWidth, RoomWidth - BallHalfWidth));
             BallVx = Clamp(vx, -120f, 120f);
+            if (Math.Abs(vx) >= 20f) QuestProgress("throw"); // ném / đá khẽ, không tính thả nhẹ
         }
 
         void Kick(PetData p, PetRuntime rt)
@@ -52,6 +54,7 @@ namespace TaskbarMonster.Core
             BallVx = dir * power;
             rt.Dir = dir;
             rt.KicksLeft--;
+            rt.SearchTime = 0f; // tìm thấy rồi: đếm lại 5 phút cho lần đuổi sau
             if (p.happiness < SelfPlayHappinessCap)
                 p.happiness = Math.Min(SelfPlayHappinessCap, p.happiness + KickHappiness);
             p.AddCounter("kicks");

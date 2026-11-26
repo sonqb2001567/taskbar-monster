@@ -79,24 +79,16 @@ namespace TaskbarMonster.Core.Tests
         }
 
         [Test]
-        public void ShyPet_IsStartledAtFirst_ThenEnjoysPettingMoreThanUsual()
+        public void ShyPet_EnjoysPettingMoreThanUsual_FromTheFirstTime()
         {
-            var sim = NewHome("shy");
-            var p = sim.Data.pets[0];
-            var shy = PersonalityCatalog.Get("shy");
-
-            for (int i = 0; i < shy.StartleUntilPets; i++)
-            {
-                float before = p.happiness;
-                sim.Pet(p);
-                Assert.That(sim.Events.Last().Type, Is.EqualTo(SimEventType.Startled));
-                Assert.That(p.happiness - before, Is.LessThan(Balance.PetHappiness));
-                Run(sim, Balance.PetCooldownSeconds + 1f, 1f);
-            }
-            p.happiness = 50f;
-            sim.Pet(p);
+            var sim = NewHome("shy", "playful");
+            var shy = sim.Data.pets[0];
+            var other = sim.Data.pets[1];
+            shy.happiness = other.happiness = 50f;
+            sim.Pet(shy);
             Assert.That(sim.Events.Last().Type, Is.EqualTo(SimEventType.Petted));
-            Assert.That(p.happiness - 50f, Is.GreaterThan(Balance.PetHappiness));
+            sim.Pet(other);
+            Assert.That(shy.happiness - 50f, Is.GreaterThan(other.happiness - 50f));
         }
 
         [Test]

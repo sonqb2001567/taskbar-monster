@@ -1,3 +1,6 @@
+#if TM_DEBUG || UNITY_EDITOR
+#define TM_DEBUG_TOOLS
+#endif
 using System;
 using TaskbarMonster.Core;
 using TaskbarMonster.Platform;
@@ -124,6 +127,15 @@ namespace TaskbarMonster.View
                     BeginEdit();
             }
             if (canvas.Button(W - 16, H - 16, 12, 13, "×")) { Close(); return; }
+#if TM_DEBUG_TOOLS
+            // Bản test: đổi dạng / đổi loài ngay để xem hình (lùi dạng, lên dạng, loài kế tiếp)
+            if (!editing && !pet.dead)
+            {
+                if (canvas.Button(W - 74, H - 16, 12, 13, "<")) sim.DebugPrevStage(pet);
+                if (canvas.Button(W - 60, H - 16, 12, 13, ">")) sim.DebugNextStage(pet);
+                if (canvas.Button(W - 46, H - 16, 26, 13, "Loài")) sim.DebugCycleSpecies(pet);
+            }
+#endif
             canvas.Rect(4, H - 20, W - 8, 1, UiCanvas.PanelEdge, 1);
 
             // --- Cột trái: lý lịch ---
@@ -170,10 +182,22 @@ namespace TaskbarMonster.View
                 if (!pet.dead) canvas.Text(RelationLine(), 6, 27, UiCanvas.Ink);
                 canvas.Rect(4, 26, W - 8, 1, UiCanvas.PanelEdge, 1);
                 canvas.Text($"Sức mạnh {pet.strength}  ·  Phòng thủ {pet.defense}  ·  Tốc độ {pet.speed}", 6, 15, UiCanvas.Ink);
-                canvas.Text($"Đã ăn {pet.GetCounter("meals")} bữa  ·  Tắm {pet.GetCounter("baths")} lần  ·  Được xoa {pet.GetCounter("petted")} lần",
-                    6, 4, UiCanvas.InkDim);
+                canvas.Text(BottomLine(), 6, 4, UiCanvas.InkDim);
             }
             canvas.End();
+        }
+
+        /// <summary>Dòng cuối: tiến độ Alpha khi đã trưởng thành, không thì các bộ đếm.</summary>
+        string BottomLine()
+        {
+            var species = SpeciesCatalog.Get(pet.speciesId);
+            if (pet.stage == Stage.Alpha) return $"Đã tiến hóa Alpha: {species.AlphaName}";
+            if (pet.stage == Stage.Adult && !pet.dead)
+            {
+                var (have, need) = GameSim.AlphaProgress(pet);
+                return $"Tiến hóa Alpha: {have}/{need} {species.AlphaUnit}";
+            }
+            return $"Đã ăn {pet.GetCounter("meals")} bữa  ·  Tắm {pet.GetCounter("baths")} lần  ·  Được xoa {pet.GetCounter("petted")} lần";
         }
 
         // ------------------------------------------------------------------ bạn bè
@@ -286,7 +310,8 @@ namespace TaskbarMonster.View
             Stage.Egg => "Trứng",
             Stage.Baby => "Con non",
             Stage.Teen => "Thiếu niên",
-            _ => "Trưởng thành"
+            Stage.Adult => "Trưởng thành",
+            _ => "Alpha"
         };
 
         public static string PersonalityName(string id) => id switch

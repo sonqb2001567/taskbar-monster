@@ -104,52 +104,23 @@ namespace TaskbarMonster.Core.Tests
         }
 
         [Test]
-        public void AggressivePet_ShovesNonFriendFromBowl_WhoFinishesMealLater()
+        public void AggressivePet_EatsSideBySideWithOthers_NoBowlHogging()
         {
             var sim = NewHome("friendly", "aggressive");
-            var victim = sim.Data.pets[0];
-            var bully = sim.Data.pets[1];
+            var a = sim.Data.pets[0];
+            var b = sim.Data.pets[1];
             Run(sim, 0.1f);
-            victim.FindRelation(bully.id).affinity = bully.FindRelation(victim.id).affinity = 0f;
-
-            // con thân thiện đang ăn dở
-            victim.hunger = 50f;
-            victim.x = sim.Data.home.bowlX;
-            var vrt = sim.Runtime(victim);
-            for (int i = 0; i < 300 && vrt.Action != PetAction.Eat; i++) { sim.Tick(0.1f); sim.Events.Clear(); }
-            Assert.That(vrt.Action, Is.EqualTo(PetAction.Eat));
-            Run(sim, 60f);
-
-            // con hung dữ tới ăn
-            bully.hunger = 50f;
-            bully.x = sim.Data.home.bowlX;
-            var events = new List<SimEvent>();
-            var brt = sim.Runtime(bully);
-            for (int i = 0; i < 300 && brt.Action != PetAction.Eat; i++) { sim.Tick(0.1f); events.AddRange(sim.Events); sim.Events.Clear(); }
-            events.AddRange(Run(sim, 5f));
-
-            Assert.That(events.Any(e => e.Type == SimEventType.Shoved && e.Pet == victim), "bị đẩy khỏi bát");
-            Assert.That(vrt.MealLeft, Is.GreaterThan(0f));
-            Assert.That(vrt.Action, Is.EqualTo(PetAction.WaitTurn));
-
-            // con hung dữ ăn xong rồi đi; con kia quay lại ăn nốt phần dở
-            events = Run(sim, 3 * Balance.EatSeconds, 0.5f);
-            Assert.That(events.Any(e => e.Type == SimEventType.Ate && e.Pet == victim), "ăn nốt bữa dở");
-            Assert.That(victim.health, Is.EqualTo(100f).Within(0.01f));
-        }
-
-        [Test]
-        public void AggressivePet_SharesBowlWithFriends()
-        {
-            var sim = NewHome("friendly", "aggressive");
-            var friend = sim.Data.pets[0];
-            var bully = sim.Data.pets[1];
-            Run(sim, 0.1f);
-            friend.FindRelation(bully.id).affinity = bully.FindRelation(friend.id).affinity = 60f;
-            friend.hunger = bully.hunger = 50f;
-            friend.x = bully.x = sim.Data.home.bowlX;
-            var events = Run(sim, 20f);
-            Assert.That(!events.Any(e => e.Type == SimEventType.Shoved));
+            a.FindRelation(b.id).affinity = b.FindRelation(a.id).affinity = -40f;
+            a.hunger = b.hunger = 50f;
+            a.x = b.x = sim.Data.home.bowlX;
+            bool bothEating = false;
+            for (int i = 0; i < 200 && !bothEating; i++)
+            {
+                sim.Tick(0.1f);
+                sim.Events.Clear();
+                bothEating = sim.Runtime(a).Action == PetAction.Eat && sim.Runtime(b).Action == PetAction.Eat;
+            }
+            Assert.That(bothEating, "ghét nhau vẫn ăn chung bát, không ai bị đẩy ra");
         }
 
         [Test]

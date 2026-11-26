@@ -23,13 +23,11 @@ namespace TaskbarMonster.Core
         // Phản ứng với người chơi
         public float PetHappinessMul = 1f;     // xoa đầu
         public float PickUpHappiness;          // bị nhấc lên (âm = khó chịu)
-        public int StartleUntilPets;           // giật mình trong N lần xoa đầu đầu tiên
         public bool LikesBath = true;          // false: tắm vẫn sạch nhưng hờn dỗi
 
         // Với thú khác
         public float AvoidRange = 18f;         // ghét con nào thì tránh khi nó lại gần trong tầm này (pixel ảnh)
         public bool Growls;                    // gầm gừ trước khi bỏ đi, kể cả khi chỉ "không ưa"
-        public bool HogsBowl;                  // ăn thì đẩy những con không phải bạn ra khỏi bát
     }
 
     /// <summary>Bảng tính cách (theo mục 3.3 của tài liệu thiết kế) và độ hợp nhau giữa các tính cách.</summary>
@@ -38,7 +36,7 @@ namespace TaskbarMonster.Core
         public static readonly PersonalityDef Shy = new PersonalityDef
         {
             Id = "shy", Wander = 0.6f, Idle = 1.2f, Toy = 0.6f, Social = 0.6f, Hide = 1f, WalkSpeed = 0.9f,
-            PetHappinessMul = 1.15f, PickUpHappiness = -2f, StartleUntilPets = 3, AvoidRange = 28f,
+            PetHappinessMul = 1.15f, PickUpHappiness = -2f, AvoidRange = 28f,
             LikesBath = false, EmoteChance = 0.4f,
             Emotes = new[] { (EmoteKind.LookAround, 3f), (EmoteKind.Scratch, 1f) }
         };
@@ -58,14 +56,14 @@ namespace TaskbarMonster.Core
         public static readonly PersonalityDef Aggressive = new PersonalityDef
         {
             Id = "aggressive", Wander = 1.4f, Idle = 0.8f, Toy = 0.8f, Social = 0.6f, WalkSpeed = 1.1f,
-            PickUpHappiness = -6f, AvoidRange = 22f, Growls = true, HogsBowl = true,
+            PickUpHappiness = -6f, AvoidRange = 22f, Growls = true,
             Emotes = new[] { (EmoteKind.Stomp, 3f), (EmoteKind.LookAround, 1f) }
         };
 
         public static readonly PersonalityDef Lazy = new PersonalityDef
         {
             Id = "lazy", Wander = 0.5f, Idle = 1.4f, Sleep = 1.6f, Toy = 0.5f, Social = 0.8f, WalkSpeed = 0.75f,
-            EnergyDrain = 0.7f, SleepBelow = 40f, EmoteChance = 0.4f,
+            EnergyDrain = 1f, SleepBelow = 60f, EmoteChance = 0.4f,
             Emotes = new[] { (EmoteKind.Yawn, 3f), (EmoteKind.Scratch, 1f) }
         };
 

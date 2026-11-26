@@ -25,6 +25,8 @@ namespace TaskbarMonster.Platform
         public static volatile bool PetsHidden;
         /// <summary>Tốc độ thời gian hiện tại, để đánh dấu trong menu Debug.</summary>
         public static volatile int DebugSpeed = 1;
+        /// <summary>Chế độ tập trung đang bật (để đánh dấu tích trong menu).</summary>
+        public static volatile bool FocusMode;
 
         const string ClassName = "TaskbarMonsterTrayWnd";
         const uint WM_NULL = 0x0000, WM_DESTROY = 0x0002, WM_CLOSE = 0x0010;
@@ -36,7 +38,8 @@ namespace TaskbarMonster.Platform
         const uint MB_YESNO = 0x4, MB_ICONWARNING = 0x30, MB_SETFOREGROUND = 0x10000, MB_TOPMOST = 0x40000;
         const int IDYES = 6;
         const uint TPM_RIGHTBUTTON = 0x2, TPM_BOTTOMALIGN = 0x20, TPM_NONOTIFY = 0x80, TPM_RETURNCMD = 0x100;
-        const uint ID_TOGGLE = 1, ID_QUIT = 2, ID_EGG_SHOP = 3;
+        const uint ID_TOGGLE = 1, ID_QUIT = 2, ID_EGG_SHOP = 3, ID_QUESTS = 4, ID_CATALOG = 5, ID_SETTINGS = 6, ID_FOCUS = 7, ID_GUIDE = 8, ID_TOYS = 9;
+        const uint ID_ADD_RARE = 16, ID_REROLL = 17;
         const uint ID_RESET = 10, ID_SKIP_HOUR = 11, ID_HUNGRY = 12, ID_SPEED1 = 13, ID_SPEED60 = 14, ID_SPEED600 = 15;
         static readonly IntPtr IDI_APPLICATION = new IntPtr(32512);
 
@@ -150,13 +153,22 @@ namespace TaskbarMonster.Platform
         static void ShowMenu(IntPtr hWnd)
         {
             IntPtr menu = CreatePopupMenu();
+            AppendMenu(menu, MF_STRING, new UIntPtr(ID_QUESTS), "Nhiệm vụ ngày");
+            AppendMenu(menu, MF_STRING, new UIntPtr(ID_CATALOG), "Sổ tay");
             AppendMenu(menu, MF_STRING, new UIntPtr(ID_EGG_SHOP), "Quầy trứng");
+            AppendMenu(menu, MF_STRING, new UIntPtr(ID_TOYS), "Khay đồ chơi");
+            AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
+            AppendMenu(menu, MF_STRING | (FocusMode ? MF_CHECKED : 0u), new UIntPtr(ID_FOCUS), "Chế độ tập trung");
+            AppendMenu(menu, MF_STRING, new UIntPtr(ID_SETTINGS), "Cài đặt");
+            AppendMenu(menu, MF_STRING, new UIntPtr(ID_GUIDE), "Hướng dẫn");
             AppendMenu(menu, MF_STRING, new UIntPtr(ID_TOGGLE), PetsHidden ? "Hiện thú" : "Ẩn thú");
 #if TM_DEBUG
             IntPtr debug = CreatePopupMenu();
             AppendMenu(debug, MF_STRING, new UIntPtr(ID_RESET), "Bắt đầu lại từ trứng…");
             AppendMenu(debug, MF_STRING, new UIntPtr(ID_SKIP_HOUR), "Tua 1 giờ chơi");
             AppendMenu(debug, MF_STRING, new UIntPtr(ID_HUNGRY), "Làm thú đói ngay");
+            AppendMenu(debug, MF_STRING, new UIntPtr(ID_ADD_RARE), "Thêm 3 thức ăn hiếm");
+            AppendMenu(debug, MF_STRING, new UIntPtr(ID_REROLL), "Đổi bộ nhiệm vụ hôm nay");
             AppendMenu(debug, MF_SEPARATOR, UIntPtr.Zero, null);
             int speed = DebugSpeed;
             AppendMenu(debug, MF_STRING | (speed == 1 ? MF_CHECKED : 0u), new UIntPtr(ID_SPEED1), "Tốc độ x1");
@@ -180,6 +192,14 @@ namespace TaskbarMonster.Platform
                 case ID_TOGGLE: Commands.Enqueue(TrayCommand.ToggleVisible); break;
                 case ID_QUIT: Commands.Enqueue(TrayCommand.Quit); break;
                 case ID_EGG_SHOP: Commands.Enqueue(TrayCommand.OpenEggShop); break;
+                case ID_QUESTS: Commands.Enqueue(TrayCommand.OpenQuests); break;
+                case ID_CATALOG: Commands.Enqueue(TrayCommand.OpenCatalog); break;
+                case ID_SETTINGS: Commands.Enqueue(TrayCommand.OpenSettings); break;
+                case ID_GUIDE: Commands.Enqueue(TrayCommand.OpenGuide); break;
+                case ID_TOYS: Commands.Enqueue(TrayCommand.OpenToyTray); break;
+                case ID_FOCUS: Commands.Enqueue(TrayCommand.ToggleFocus); break;
+                case ID_ADD_RARE: Commands.Enqueue(TrayCommand.DebugAddRareFood); break;
+                case ID_REROLL: Commands.Enqueue(TrayCommand.DebugRerollQuests); break;
                 case ID_RESET:
                     if (MessageBox(hWnd, "Xoá thú hiện tại và bắt đầu lại từ một quả trứng?",
                             "Taskbar Monster (debug)", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) == IDYES)

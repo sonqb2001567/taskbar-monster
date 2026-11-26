@@ -19,8 +19,12 @@ namespace TaskbarMonster.Platform
         public static void Register(Func<Vector2, bool> hitTest) => targets.Add(hitTest);
         public static void Unregister(Func<Vector2, bool> hitTest) => targets.Remove(hitTest);
 
+        /// <summary>Khi khác null, chỉ vùng này được tính (dải thu về tấm bảng nhỏ).</summary>
+        public static Func<Vector2, bool> Exclusive;
+
         public static bool HitAny(Vector2 unityScreenPos)
         {
+            if (Exclusive != null) return Exclusive(unityScreenPos);
             for (int i = 0; i < targets.Count; i++)
                 if (targets[i](unityScreenPos)) return true;
             return false;
@@ -31,6 +35,7 @@ namespace TaskbarMonster.Platform
         {
             targets.Clear();
             CaptureCount = 0;
+            Exclusive = null;
         }
     }
 }

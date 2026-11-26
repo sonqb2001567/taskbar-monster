@@ -12,8 +12,7 @@ namespace TaskbarMonster.Core
         public const float HygienePerPoopPerHour = 3f;     // mỗi bãi phân chưa dọn
         public const float HappinessPerHour = 4f;
         public const float HappinessDirtyExtraPerHour = 2f; // thêm khi Hygiene < LowNeed
-        public const float EnergyAwakePerHour = 8f;
-        public const float EnergyAsleepPerHour = 20f;       // ngủ thì hồi
+        public const float EnergyAwakePerHour = 16f;
 
         // --- Health: chỉ giảm khi có nguyên nhân ---
         public const float HealthStarvingPerHour = 6f;      // Hunger = 0
@@ -44,7 +43,8 @@ namespace TaskbarMonster.Core
 
         // --- Ngủ ---
         public const float SleepBelowEnergy = 25f;
-        public const float WakeAtEnergy = 95f;
+        public const float SleepMinSeconds = 8f * 60f;    // mỗi giấc ngủ dài 8–15 phút, dậy là đầy năng lượng
+        public const float SleepMaxSeconds = 15f * 60f;
 
         // --- Di chuyển, đơn vị pixel art ---
         public const float WalkSpeed = 7.5f;   // = 30 px màn hình/giây ở tỉ lệ 4
@@ -52,5 +52,23 @@ namespace TaskbarMonster.Core
 
         /// <summary>Dưới ngưỡng này thì hiện bong bóng báo nhu cầu.</summary>
         public const float LowNeed = 30f;
+
+        // Thức ăn hiếm (thưởng nhiệm vụ ngày): ăn nhanh, no và lớn nhanh hơn một bữa thường
+        public const float RareEatSeconds = 3f;
+        public const float RareHunger = 30f;
+        public const float RareNutrition = 25f;   // bữa thường: 11
+        public const float RareHappiness = 10f;
+        public const int StarterRareFood = 1;     // tặng sẵn một quả để người chơi thử
+
+        // Ổ ngủ: 2 chỗ; ngủ trong ổ giấc ngắn hơn (×0,75) và dậy vui hơn
+        public const int BedSlots = 2;
+        public const float BedSleepFactor = 0.75f;
+        public const float BedHappiness = 5f;
+
+        // Bát to dần theo số thú đã nở (mỗi con một phần), từ 6 tới 12
+        public const int BowlCapacityMax = 12;
+
+        // Đi tìm đồ chơi quá lâu mà không chơi được thì bỏ cuộc
+        public const float ToySearchGiveUpSeconds = 5f * 60f;
     }
 }

@@ -18,6 +18,17 @@ namespace TaskbarMonster.Platform
         public static bool Down { get; private set; }
         public static bool Up { get; private set; }
 
+        /// <summary>
+        /// Tắt chuột cho mọi thứ trên dải (thú, đồ đạc, bảng): con trỏ coi như ở rất xa, nút không bấm.
+        /// Dùng khi dải thu về tấm bảng nhỏ — chỉ tấm bảng đọc chuột qua các giá trị Raw*.
+        /// </summary>
+        public static bool Muted { get; set; }
+        public static Vector2 RawPosition { get; private set; }
+        public static bool RawHeld { get; private set; }
+        public static bool RawDown { get; private set; }
+        public static bool RawUp { get; private set; }
+        static readonly Vector2 Far = new Vector2(-9999f, -9999f);
+
         /// <summary>Chuột phải vừa được bấm trong frame này.</summary>
         public static bool RightDown { get; private set; }
         static bool rightHeld;
@@ -33,13 +44,24 @@ namespace TaskbarMonster.Platform
         {
             bool held = ReadButton(out Vector2 pos);
             bool right = ReadRightButton();
-            RightDown = right && !rightHeld;
+            RawDown = held && !RawHeld;
+            RawUp = !held && RawHeld;
+            RawHeld = held;
+            RawPosition = pos;
+            bool rightNow = right && !rightHeld;
             rightHeld = right;
+            Consumed = false;
+            if (Muted)
+            {
+                Position = Far;
+                Down = Up = Held = RightDown = false;
+                return;
+            }
+            RightDown = rightNow;
             Position = pos;
             Down = held && !Held;
             Up = !held && Held;
             Held = held;
-            Consumed = false;
         }
 
 #if TM_NATIVE

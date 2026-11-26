@@ -21,8 +21,13 @@ namespace TaskbarMonster.View
 
         const float Gravity = 2400f;   // px/s² ở tỉ lệ 4
         const float JumpSpeed = 520f;
-        const float LaneRise = 2f;     // lớp sau cao hơn lớp trước bao nhiêu pixel ảnh
-        const int FrontOrder = 5, BackOrder = 0; // lớp sau vẽ sau cả đồ đạc (bồn = 1, bát = 2)
+        // Thứ tự vẽ theo dải, từ sau ra trước:
+        //   0  thú lớp sau (đi ngang sau mọi đồ đạc)
+        //   1–3 đồ đạc (bồn, ổ, cối xay = 1; bát, chong chóng = 2; giỏ, bóng, túi = 3)
+        //   4  thú đang dùng một món đồ (ăn, tắm, ngủ trong ổ, chơi) — đè lên món đồ của nó
+        //   5  thú lớp trước (đi ngang trước cả đồ lẫn thú đang dùng đồ)
+        // Nhờ vậy món đồ và con đang dùng nó luôn là một khối: con đi ngang không chen vào giữa.
+        const int FrontOrder = 5, UseOrder = 4, BackOrder = 0;
         static readonly Color BackTint = new Color(0.86f, 0.86f, 0.9f, 1f); // lớp sau tối đi chút cho có chiều sâu
 
         public PetData Data { get; private set; }
@@ -36,6 +41,37 @@ namespace TaskbarMonster.View
         static readonly System.Collections.Generic.Dictionary<string, PetView> Views =
             new System.Collections.Generic.Dictionary<string, PetView>();
 
+        /// <summary>Con thú dưới điểm p (pixel màn hình), ưu tiên con được vẽ trên cùng. Null nếu không có.</summary>
+        public static PetView PickAt(Vector2 p)
+        {
+            PetView best = null;
+            foreach (var v in Views.Values)
+            {
+                if (v == null || v.CurrentMode != Mode.Sim || !v.ContainsPadded(p, 2f)) continue;
+                if (best == null || v.sr.sortingOrder > best.sr.sortingOrder) best = v;
+            }
+            return best;
+        }
+
+        /// <summary>Thú đang dùng một món đồ tại chỗ: vẽ ngay trên món đồ đó (dải UseOrder).</summary>
+        static bool UsingItem(PetRuntime rt)
+        {
+            switch (rt.Action)
+            {
+                case PetAction.Eat:
+                case PetAction.EatRare:
+                case PetAction.Bathe:
+                    return true;
+                case PetAction.Sleep:
+                    return rt.InBed;
+                case PetAction.Beg:
+                case PetAction.PlayToy:
+                    return rt.Arrived; // đứng ở bát đòi ăn / đang vỗ, đá đồ chơi
+                default:
+                    return false;
+            }
+        }
+
         /// <summary>View đang hiển thị một con thú (null nếu không có).</summary>
         public static PetView Find(PetData pet) =>
             pet != null && Views.TryGetValue(pet.id, out var v) && v != null ? v : null;
@@ -48,6 +84,7 @@ namespace TaskbarMonster.View
         bool dragMoved;
         float vy, squash, pop;
         float lane;                // 0..1, trượt dần khi thú đổi lớp
+        GroundShadow shadow;
         static int nextIndex;
         int index;                 // thứ tự cố định để các con cùng lớp không nhấp nháy đè nhau
         Func<Vector2, bool> hitTest;
@@ -75,7 +112,8 @@ namespace TaskbarMonster.View
             sr.sortingOrder = 5;
             lane = data.lane;
             index = nextIndex++;
-            pos = new Vector2(PixelGrid.ToScreen(data.x), GroundView.FloorScreenY + lane * LaneRise * PixelGrid.Scale);
+            pos = new Vector2(PixelGrid.ToScreen(data.x), GroundView.LaneScreenY(lane));
+            shadow = new GroundShadow(transform.parent, "Shadow_" + data.id.Substring(0, 6));
             hitTest = p => ContainsPadded(p, 4f);
             HitRegistry.Register(hitTest);
             Views[data.id] = this;
@@ -86,6 +124,7 @@ namespace TaskbarMonster.View
 
         void OnDestroy()
         {
+            shadow?.Destroy();
             if (Data != null && Views.TryGetValue(Data.id, out var v) && v == this) Views.Remove(Data.id);
             HitRegistry.Unregister(hitTest);
             if (CurrentMode == Mode.Dragged) HitRegistry.CaptureCount--;
@@ -110,10 +149,6 @@ namespace TaskbarMonster.View
                 case SimEventType.Ate:
                 case SimEventType.BallKicked:
                     squash = 0.15f;
-                    break;
-                case SimEventType.Startled:
-                case SimEventType.Shoved:
-                    pop = 0.3f; // giật nảy mình / bị đẩy
                     break;
             }
             hud.OnSimEvent(e);
@@ -144,6 +179,7 @@ namespace TaskbarMonster.View
                     return;
                 }
                 sim.PickUp(Data);
+                SoundFx.Play(Sfx.PickUp);
                 CurrentMode = Mode.Dragged;
                 grabOffset = pos - mouse;
                 downPos = mouse;
@@ -160,6 +196,7 @@ namespace TaskbarMonster.View
                     {
                         HitRegistry.CaptureCount--;
                         vy = dragMoved ? 0f : JumpSpeed * K; // bấm không kéo = nhảy
+                        if (!dragMoved) SoundFx.Play(Sfx.Hop);
                         CurrentMode = Mode.Falling;
                     }
                     break;
@@ -173,22 +210,24 @@ namespace TaskbarMonster.View
                         squash = 0.25f;
                         CurrentMode = Mode.Sim;
                         sim.Drop(Data, PixelGrid.ToArt(pos.x));
+                        if (dragMoved) SoundFx.Play(Sfx.Drop);
                     }
                     break;
 
                 default:
                     lane = Mathf.MoveTowards(lane, Data.lane, dt * 2f); // đổi lớp trong nửa giây
-                    pos = new Vector2(PixelGrid.ToScreen(Data.x), GroundView.FloorScreenY + lane * LaneRise * s);
+                    pos = new Vector2(PixelGrid.ToScreen(Data.x), GroundView.LaneScreenY(lane));
                     break;
             }
             if (CurrentMode != Mode.Sim) lane = 0f; // đang cầm / rơi: luôn ở trước
-            sr.sortingOrder = lane > 0.5f ? BackOrder : FrontOrder;
+            sr.sortingOrder = CurrentMode != Mode.Sim ? FrontOrder
+                : UsingItem(rt) ? UseOrder
+                : lane > 0.5f ? BackOrder : FrontOrder;
             sr.color = Color.Lerp(Color.white, BackTint, lane);
 
             // Giữ trong dải
             float halfW = sr.sprite.rect.width * s * 0.5f;
-            float floor = GroundView.FloorScreenY;
-            if (CurrentMode == Mode.Sim) floor += lane * LaneRise * s;
+            float floor = CurrentMode == Mode.Sim ? GroundView.LaneScreenY(lane) : GroundView.FloorScreenY;
             // Chỉ trong dải gốc: phần cửa sổ phía trên dành cho khung giao diện
             float maxY = Mathf.Max(floor, WindowService.BaseHeight - sr.sprite.rect.height * s * 1.2f);
             pos.x = Mathf.Clamp(pos.x, halfW, Mathf.Max(halfW, Screen.width - halfW));
@@ -219,14 +258,7 @@ namespace TaskbarMonster.View
             // Ngáp: nhắm mắt ở đoạn giữa cái ngáp
             bool closed = Data.asleep || (rt.Action == PetAction.Emote && rt.Emote == EmoteKind.Yawn
                                           && rt.Timer < GameSim.EmoteSeconds(EmoteKind.Yawn) - 0.4f && rt.Timer > 0.5f);
-            if (Data.dead) sprite = PixelSprites.Grave;
-            else switch (Data.stage)
-            {
-                case Stage.Egg: sprite = PixelSprites.Egg; break;
-                case Stage.Baby: sprite = PixelSprites.Slime(10, 8, closed); break;
-                case Stage.Teen: sprite = PixelSprites.Slime(13, 11, closed); break;
-                default: sprite = PixelSprites.Slime(16, 14, closed); break;
-            }
+            sprite = Data.dead ? PixelSprites.Grave : PixelSprites.Pet(Data.speciesId, Data.stage, closed);
             if (sr.sprite != sprite) sr.sprite = sprite;
         }
 
@@ -282,14 +314,23 @@ namespace TaskbarMonster.View
                 {
                     case PetAction.Wander:
                     case PetAction.GoEat:
+                    case PetAction.GoSleep:
                     case PetAction.Beg when !rt.Arrived:
                     case PetAction.Hide when !rt.Arrived:
-                    case PetAction.WaitTurn when !rt.Arrived:
                         sy = 1f + 0.06f * Mathf.Sin(t * 12f);
                         sx = 2f - sy;
                         break;
                     case PetAction.Beg:
                         offsetY = Mathf.Abs(Mathf.Sin(t * 6f)) * 2f * s; // nhún nhảy đòi ăn
+                        break;
+                    case PetAction.PlayToy when !rt.Arrived && Mathf.Abs(rt.TargetX - Data.x) <= 1.6f:
+                        // đứng dưới món đồ chơi đang bị cầm: vươn người ngóng lên
+                        sy = 1.08f + 0.04f * Mathf.Sin(t * 4f);
+                        sx = 2f - sy;
+                        break;
+                    case PetAction.PlayToy when rt.Arrived:
+                        // vừa đá bóng / vỗ chong chóng: nhảy lên khoái chí
+                        offsetY = Mathf.Abs(Mathf.Sin(t * 8f)) * 2f * s;
                         break;
                     case PetAction.PlayToy when !rt.Arrived:
                     case PetAction.Socialize when !rt.Arrived:
@@ -328,11 +369,6 @@ namespace TaskbarMonster.View
                         offsetX = rt.Dir * k * 1.5f * s;
                         break;
                     }
-                    case PetAction.WaitTurn when rt.Arrived:
-                        // đứng chờ, nhấp nhổm ngó bát
-                        sy = 1f + 0.04f * Mathf.Sin(t * 5f);
-                        sx = 2f - sy;
-                        break;
                     case PetAction.Emote:
                         AnimateEmote(rt, t, s, ref sx, ref sy, ref offsetX, ref offsetY, ref angle);
                         break;
@@ -342,6 +378,7 @@ namespace TaskbarMonster.View
                         sx = 1.12f + 0.02f * Mathf.Sin(t * 25f);
                         break;
                     case PetAction.Eat:
+                    case PetAction.EatRare:
                         sy = 1f - 0.12f * Mathf.Abs(Mathf.Sin(t * 10f));
                         sx = 2f - sy;
                         break;
@@ -355,6 +392,7 @@ namespace TaskbarMonster.View
                     case PetAction.Sleep:
                         sy = 1f + 0.04f * Mathf.Sin(t * 2f);
                         sx = 2f - sy;
+                        if (rt.InBed) offsetY = 3f * s; // nằm trên nệm ổ
                         break;
                     default:
                         sy = 1f + 0.03f * Mathf.Sin(t * 3f);
@@ -382,6 +420,10 @@ namespace TaskbarMonster.View
             transform.position = new Vector3(Mathf.Round(pos.x + offsetX), Mathf.Round(pos.y + offsetY), -0.001f * (index % 1000));
             transform.localScale = new Vector3(sx * s, sy * s, 1f);
             transform.localEulerAngles = new Vector3(0f, 0f, angle);
+            // Bóng nằm ở hàng chân của lớp đang đứng; đang cầm / rơi thì ở chỗ sẽ đáp (lớp trước)
+            float foot = CurrentMode == Mode.Sim ? GroundView.LaneScreenY(lane) : GroundView.FloorScreenY;
+            shadow.Place(pos.x, foot, Mathf.RoundToInt(sr.sprite.rect.width) + 4, transform.position.y);
+
             if (rt.Action == PetAction.Emote && rt.Emote == EmoteKind.LookAround)
                 sr.flipX = Mathf.Repeat(rt.Timer, 1.2f) < 0.6f; // ngó trái, ngó phải
             else if (rt.Action != PetAction.Held)

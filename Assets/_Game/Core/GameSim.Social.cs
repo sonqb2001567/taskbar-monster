@@ -181,6 +181,7 @@ namespace TaskbarMonster.Core
             var rel = p.FindRelation(friend.id);
             float gain = rel == null ? 0f : PlayAffinity * Math.Max(0.15f, 1f - Math.Max(0f, rel.affinity) / 100f);
             ChangeAffinity(p, friend, gain);
+            QuestProgress("friends"); // một lần cho cả cặp
         }
 
         /// <summary>
@@ -220,55 +221,7 @@ namespace TaskbarMonster.Core
                 FleeFrom(p, rt, nearest); // vừa gầm gừ xong thì lẳng lặng bỏ đi
         }
 
-        // ------------------------------------------------------------------ giành bát (hung dữ)
-
-        const float ShoveAside = 9f; // bị đẩy ra cách bát bao xa
-
         bool Friends(PetData a, PetData b) => a.FindRelation(b.id)?.affinity >= FriendAffinity;
-
-        /// <summary>Có con hung dữ (không phải bạn của p) đang ăn ở bát không.</summary>
-        bool BowlBullyFor(PetData p)
-        {
-            foreach (var q in Data.pets)
-            {
-                if (q == p || !Social(q) || !Pd(q).HogsBowl || Friends(p, q)) continue;
-                if (Runtime(q).Action == PetAction.Eat && NearBowl(q)) return true;
-            }
-            return false;
-        }
-
-        bool AnyoneWaitingForBowl()
-        {
-            foreach (var q in Data.pets)
-                if (Social(q) && Runtime(q).Action == PetAction.WaitTurn) return true;
-            return false;
-        }
-
-        /// <summary>
-        /// Con hung dữ bắt đầu ăn: những con đang ăn mà không phải bạn bị đẩy sang bên, đứng chờ.
-        /// Phần ăn dở được giữ lại (MealLeft) và ăn nốt khi con hung dữ đi. Không ai bị thương.
-        /// </summary>
-        void ShoveFromBowl(PetData bully)
-        {
-            bool shovedAny = false;
-            foreach (var q in Data.pets)
-            {
-                if (q == bully || !Social(q) || Friends(bully, q)) continue;
-                var qrt = Runtime(q);
-                if (qrt.Action != PetAction.Eat || !NearBowl(q) || qrt.ShoveImmune > 0f) continue;
-                qrt.ShoveImmune = 900f;
-                qrt.MealLeft = Math.Max(0f, qrt.Timer);
-                float side = q.x >= bully.x ? 1f : -1f;
-                if (Data.home.bowlX + side * ShoveAside > RoomWidth - Balance.EdgeMargin || Data.home.bowlX + side * ShoveAside < Balance.EdgeMargin)
-                    side = -side;
-                // lùi sang bên (đi bộ, không dịch chuyển tức thời), rồi đứng chờ
-                GoTo(qrt, PetAction.WaitTurn, Data.home.bowlX + side * ShoveAside, q.x);
-                Annoy(q, 1f);
-                Events.Add(new SimEvent(SimEventType.Shoved, q));
-                shovedAny = true;
-            }
-            if (shovedAny) Events.Add(new SimEvent(SimEventType.Angry, bully));
-        }
 
         // ------------------------------------------------------------------ trêu nhau (nghịch ngợm)
 
@@ -313,8 +266,7 @@ namespace TaskbarMonster.Core
             if (p.happiness < PlayHappinessCap) p.happiness = Math.Min(PlayHappinessCap, p.happiness + 2f);
 
             var trt = Runtime(target);
-            var tpd = Pd(target);
-            if (Friends(p, target) || tpd.Tease > 0f)
+            if (Friends(p, target) || TeaseOf(target) > 0f)
             {
                 if (target.happiness < PlayHappinessCap) target.happiness = Math.Min(PlayHappinessCap, target.happiness + 3f);
                 ChangeAffinity(p, target, 1f);
@@ -325,7 +277,7 @@ namespace TaskbarMonster.Core
                 Annoy(target, 1f);
                 ChangeAffinity(p, target, -2f);
                 Events.Add(new SimEvent(SimEventType.Teased, target));
-                if (tpd.Growls && trt.GrowlCooldown <= 0f)
+                if (Pd(target).Growls && trt.GrowlCooldown <= 0f)
                 {
                     trt.GrowlCooldown = Lerp(GrowlCooldownMin, GrowlCooldownMax, (float)rng.NextDouble());
                     trt.PartnerId = p.id;

@@ -12,7 +12,7 @@ namespace TaskbarMonster.View
     ///     buồn ngủ, Health thấp).
     ///   - Tên thú khi rê chuột lên (thay chỗ bong bóng), và bảng 5 thanh chỉ số sau nửa giây.
     ///   - Tim bay lên khi được xoa đầu, chơi cùng bạn, hoặc (nghịch ngợm) được nhấc lên.
-    ///   - "!!" khi thú nhút nhát giật mình, dấu giận khi thú hung dữ bị nhấc hoặc gầm gừ.
+    ///   - Dấu giận khi thú hung dữ bị nhấc hoặc gầm gừ, mặt buồn khi thú nhút nhát bị tắm.
     /// Mọi thứ vẽ bằng sprite đặc (alpha 0 hoặc 1) vì nền cửa sổ trong suốt
     /// không pha trộn đẹp các điểm ảnh bán trong suốt.
     /// </summary>
@@ -68,11 +68,10 @@ namespace TaskbarMonster.View
                 case SimEventType.Delighted:
                     for (int i = 0; i < 2; i++) SpawnHeart(i * 0.2f, (i == 0 ? -3f : 3f));
                     break;
-                case SimEventType.Startled: Linger(PixelSprites.IconSurprise); break;
                 case SimEventType.Angry: Linger(PixelSprites.IconAngry); break;
                 case SimEventType.Teased: Linger(PixelSprites.IconAngry); break;
-                case SimEventType.Shoved:
-                case SimEventType.Sulked: Linger(PixelSprites.IconSad); break;
+                case SimEventType.Sulked:
+                case SimEventType.ToyGivenUp: Linger(PixelSprites.IconSad); break;
                 case SimEventType.Ate: Linger(PixelSprites.IconEating); break;
                 case SimEventType.Bathed: Linger(PixelSprites.IconBathing); break;
                 case SimEventType.Pooped: Linger(PixelSprites.IconPooping); break;
@@ -96,6 +95,8 @@ namespace TaskbarMonster.View
             if (lingerTime > 0f) lingerTime -= Time.deltaTime;
             bool blink = false;
             Sprite icon = interacting ? null : PickIcon(d, sim.Runtime(d), lingerTime > 0f ? lingerIcon : null, out blink);
+            // Chế độ tập trung: chỉ còn cảnh báo sức khỏe
+            if (sim.Data.settings.focusMode && icon != PixelSprites.IconWarning) icon = null;
             bool showBubble = icon != null && !(blink && Mathf.Repeat(Time.time, 1f) < 0.35f);
             bubble.enabled = bubbleIcon.enabled = showBubble;
             if (showBubble)
@@ -166,12 +167,13 @@ namespace TaskbarMonster.View
             }
             switch (rt.Action)
             {
-                case PetAction.Eat: return PixelSprites.IconEating;
+                case PetAction.Eat:
+                case PetAction.EatRare: return PixelSprites.IconEating;
                 case PetAction.Bathe: return PixelSprites.IconBathing;
                 case PetAction.Poop: return PixelSprites.IconPooping;
                 case PetAction.Growl: return PixelSprites.IconAngry;
                 case PetAction.PlayTogether: return PixelSprites.IconHappy;
-                case PetAction.WaitTurn: return PixelSprites.IconHunger; // đứng chờ tới lượt ăn
+                case PetAction.GoSleep: return PixelSprites.IconSleep; // đang lững thững về ổ
             }
             if (linger != null) return linger;
             if (d.health < Balance.HealthWarn) return PixelSprites.IconWarning;

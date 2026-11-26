@@ -50,6 +50,14 @@ namespace TaskbarMonster.Platform
 
         static WindowService instance;
 
+        /// <summary>Báo cho menu icon khay biết Chế độ tập trung đang bật (để hiện dấu tích).</summary>
+        public static void SetFocusModeMark(bool on)
+        {
+#if TM_NATIVE
+            TrayIcon.FocusMode = on;
+#endif
+        }
+
         /// <summary>
         /// Bật khi cần gõ phím (ô đổi tên): cửa sổ tạm được nhận focus bàn phím. Tắt thì trả focus
         /// về cửa sổ đang dùng trước đó. Bình thường cửa sổ game không bao giờ lấy focus.

@@ -109,6 +109,18 @@ namespace TaskbarMonster.Persistence
             if (data.home.bathX <= 0f) data.home.bathX = HomeData.DefaultBathX;
             if (data.home.sackX <= 0f) data.home.sackX = HomeData.DefaultSackX;
             if (data.home.ballX <= 0f) data.home.ballX = HomeData.DefaultBallX; // có từ M2
+            if (data.home.basketX <= 0f) data.home.basketX = HomeData.DefaultBasketX; // có từ M3
+            if (data.home.pinwheelX <= 0f) data.home.pinwheelX = HomeData.DefaultPinwheelX;
+            if (data.home.bedX <= 0f) data.home.bedX = HomeData.DefaultBedX;
+            if (data.home.millX <= 0f) data.home.millX = HomeData.DefaultMillX;
+            if (data.home.signX <= 0f) data.home.signX = HomeData.DefaultSignX;
+            if (data.version < 2) data.home.rareFood = Math.Max(data.home.rareFood, Balance.StarterRareFood);
+            data.quests ??= new QuestBoard();
+            data.quests.slots ??= new System.Collections.Generic.List<QuestSlot>();
+            data.catalog ??= new CatalogData();
+            data.catalog.unlocked ??= new System.Collections.Generic.List<CatalogEntry>();
+            data.catalog.records ??= new System.Collections.Generic.List<PetRecord>();
+            data.settings ??= new SettingsData();
             if (data.home.poops == null) data.home.poops = new System.Collections.Generic.List<PoopData>();
             foreach (var p in data.pets)
             {

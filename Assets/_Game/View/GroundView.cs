@@ -5,41 +5,50 @@ using UnityEngine;
 namespace TaskbarMonster.View
 {
     /// <summary>
-    /// Thảm cỏ mỏng nằm ngay trên taskbar, chạy suốt chiều ngang dải (kiểu Taskbar Hero).
-    /// Không có lớp đất: taskbar đóng vai "mặt đất", tiết kiệm chiều cao màn hình.
+    /// Nền cỏ nằm ngay trên taskbar, chạy suốt chiều ngang dải (kiểu Taskbar Hero), chia 3 tầng
+    /// (pixel ảnh, tính từ đáy dải):
     ///
-    /// Tạo chiều sâu bằng hai lớp:
-    ///   - Lớp sau (sau mọi thứ): thảm cỏ dày 4 pixel + ngọn cỏ lởm chởm. Thú đứng ở FloorY,
-    ///     tức là giữa thảm cỏ chứ không phải ở mép trên, nên mép cỏ "phía xa" lộ ra sau chân thú.
-    ///   - Lớp trước (trước thú và đồ đạc): vài ngọn cỏ lác đác ngay tại chân, cùng ít đá nhỏ
-    ///     và hoa thấp sát mép dưới. Chúng che một chút chân thú, như thể thú đứng lẫn trong cỏ
-    ///     và người xem nhìn từ phía trước bãi cỏ.
+    ///   y 7+    HẬU CẢNH  mép cỏ phía xa, bụi cây, đá, hoa. Vẽ sau mọi thứ, chỉ để nhìn:
+    ///                     không bấm được, phần nhô lên click xuyên qua.
+    ///   y 2–6   SÂN       mặt sân nơi thú và đồ đạc đặt chân. Lớp trước đứng ở y=2, lớp sau ở
+    ///                     y=5. Màu chuyển từ đậm (gần) lên sáng (xa) để đọc ra mặt phẳng nằm ngang.
+    ///   y 0–1   TIỀN CẢNH cỏ dày sát taskbar, đá và hoa thấp. Vẽ trước thú và đồ đạc, cao tối đa
+    ///                     tới y=4: che chút chân lớp trước, không che lớp sau.
     ///
-    /// Trang trí (bụi cây, đá, cụm hoa, sỏi) nằm ở lớp sau, chỉ để nhìn: không bấm được,
-    /// không chặn đường thú, phần nhô lên khỏi thảm cỏ vẫn click xuyên qua.
-    ///
-    /// Hoa văn sinh theo hàm băm của toạ độ x, nên nền giống hệt nhau mỗi lần mở game và
-    /// không "nhảy" hoa văn khi dải đổi độ rộng. Vùng nền là vùng đặc: click vào không xuyên
-    /// xuống app phía sau, để thứ người chơi nhìn thấy cũng là thứ họ bấm được.
+    /// Sân và tiền cảnh là vùng đặc: click vào không xuyên xuống app phía sau, để thứ người chơi
+    /// nhìn thấy cũng là thứ họ bấm được. Hoa văn sinh theo hàm băm của toạ độ x, nên nền giống
+    /// hệt nhau mỗi lần mở game và không "nhảy" khi dải đổi độ rộng.
     /// </summary>
     public class GroundView : MonoBehaviour
     {
-        /// <summary>Chiều cao nền, pixel ảnh.</summary>
-        public const int Height = 5;
+        /// <summary>Chiều cao phần nền đặc (tiền cảnh + sân), pixel ảnh.</summary>
+        public const int Height = 7;
 
-        /// <summary>Độ cao chân thú và đồ đạc, pixel ảnh tính từ đáy dải.</summary>
+        /// <summary>Chân thú lớp trước và đồ đạc, pixel ảnh tính từ đáy dải.</summary>
         public const int FloorY = 2;
 
-        /// <summary>Chiều cao texture lớp sau: thảm cỏ + chỗ cho bụi cây nhô lên.</summary>
-        const int BackHeight = 12;
+        /// <summary>Lớp sau đứng cao hơn lớp trước bao nhiêu pixel ảnh.</summary>
+        public const int LaneRise = 3;
+
+        const int ForegroundTop = 1;   // tầng tiền cảnh đặc: y 0..1
+        const int ForegroundMaxY = 4;  // đá / hoa tiền cảnh không nhô quá đây
+        const int FieldTop = 6;        // sân: y 2..6
+
+        /// <summary>Chiều cao texture lớp sau: sân + mép cỏ + chỗ cho bụi cây nhô lên.</summary>
+        const int BackHeight = 16;
         const int DecorCell = 14; // mỗi ô 14 pixel có thể có một món trang trí
-        const int FrontHeight = 8;
-        const int FrontCell = 26; // tiền cảnh thưa hơn để không che thú và đồ đạc
+        const int FrontHeight = ForegroundMaxY + 1;
+        const int FrontCell = 26; // đá / hoa tiền cảnh thưa để không che thú và đồ đạc
+
+        /// <summary>Màu bóng đổ: tối hơn mọi hàng của sân.</summary>
+        public static readonly Color32 ShadowColor = new Color32(40, 92, 42, 255);
 
         static readonly Color32 Clear = new Color32(0, 0, 0, 0);
         static readonly Color32 GrassTip = new Color32(64, 136, 52, 255);
         static readonly Color32 GrassLight = new Color32(132, 204, 84, 255);
         static readonly Color32 GrassMid = new Color32(96, 172, 64, 255);
+        static readonly Color32 GrassNear = new Color32(82, 156, 58, 255);   // sân phía gần
+        static readonly Color32 GrassFar = new Color32(150, 214, 96, 255);   // sân phía xa
         static readonly Color32 GrassDark = new Color32(58, 124, 50, 255);
         static readonly Color32 Flower = new Color32(250, 232, 120, 255);
         static readonly Color32 BushEdge = new Color32(38, 92, 44, 255);
@@ -60,6 +69,9 @@ namespace TaskbarMonster.View
         Func<Vector2, bool> hitTest;
 
         public static float FloorScreenY => FloorY * PixelGrid.Scale;
+
+        /// <summary>Độ cao chân (pixel màn hình) của một lớp; lane 0..1, có thể lẻ khi đang chuyển lớp.</summary>
+        public static float LaneScreenY(float lane) => (FloorY + lane * LaneRise) * PixelGrid.Scale;
 
         public static GroundView Create(Transform parent)
         {
@@ -104,39 +116,34 @@ namespace TaskbarMonster.View
         {
             builtWidth = w;
 
-            // ---- Lớp sau: thảm cỏ (từ dưới lên: chân cỏ sẫm, thân cỏ, mép sáng, ngọn lởm chởm) ----
+            // ---- Lớp sau: chân cỏ dưới tiền cảnh, sân chuyển màu, mép cỏ phía xa, trang trí ----
             var px = new Color32[w * BackHeight];
+            Color32[] field = { GrassNear, GrassMid, GrassMid, GrassLight, GrassFar }; // y 2..6, gần -> xa
             for (int x = 0; x < w; x++)
             {
-                for (int y = 0; y < Height; y++)
+                for (int y = 0; y < FloorY; y++) px[y * w + x] = GrassDark;          // nằm dưới tiền cảnh
+                for (int y = FloorY; y <= FieldTop; y++)
                 {
-                    Color32 c;
-                    if (y == 4) c = Hash(x, 2) < 0.3f ? GrassTip : Clear;              // ngọn cỏ
-                    else if (y == 3) c = Hash(x, 3) < 0.15f ? GrassMid : GrassLight;   // mép cỏ sáng
-                    else if (y >= 1) c = Hash(x, 4 + y) < 0.08f ? GrassLight : GrassMid;
-                    else c = GrassDark;                                                 // chân cỏ sát taskbar
-                    if (y == 2 && Hash(x, 50) < 0.015f) c = Flower;                     // vài bông hoa nhỏ
-                    if ((y == 1 || y == 2) && Hash(x, 310 + y) < 0.02f) c = Pebble;     // sỏi lẫn trong cỏ
+                    Color32 c = field[y - FloorY];
+                    if (Hash(x, 4 + y) < 0.07f) c = y >= 5 ? GrassLight : GrassMid; // lốm đốm cho đỡ phẳng
+                    if (y == 3 && Hash(x, 50) < 0.012f) c = Flower;                   // hoa nhỏ lẫn trong sân
+                    if ((y == 3 || y == 5) && Hash(x, 310 + y) < 0.015f) c = Pebble;  // sỏi
                     px[y * w + x] = c;
                 }
+                if (Hash(x, 2) < 0.35f) px[(FieldTop + 1) * w + x] = GrassTip;       // ngọn cỏ mép sân phía xa
             }
             DrawDecor(px, w);
             Replace(back, MakeSprite("GroundBack", w, BackHeight, px));
 
-            // ---- Lớp trước: ngọn cỏ lác đác tại chân + đá nhỏ, hoa thấp ở tiền cảnh ----
+            // ---- Lớp trước: cỏ dày sát taskbar, vài ngọn chạm chân lớp trước, đá và hoa thấp ----
             var fpx = new Color32[w * FrontHeight];
             for (int x = 0; x < w; x++)
             {
+                fpx[x] = GrassDark;                                                   // y 0: chân cỏ
+                fpx[w + x] = Hash(x, 98) < 0.7f ? GrassDark : GrassTip;               // y 1: thân cỏ
                 float h = Hash(x, 99);
-                if (h < 0.10f)
-                {
-                    fpx[FloorY * w + x] = GrassDark;       // ngọn cao 2 pixel
-                    fpx[(FloorY + 1) * w + x] = GrassTip;
-                }
-                else if (h < 0.22f)
-                {
-                    fpx[FloorY * w + x] = GrassDark;       // ngọn thấp 1 pixel
-                }
+                if (h < 0.14f) fpx[FloorY * w + x] = GrassTip;                       // ngọn chạm chân lớp trước
+                if (h < 0.04f) fpx[(FloorY + 1) * w + x] = GrassTip;
             }
             DrawForegroundDecor(fpx, w);
             Replace(front, MakeSprite("GroundFront", w, FrontHeight, fpx));
@@ -176,18 +183,18 @@ namespace TaskbarMonster.View
                 if (kind < 0.16f)
                 {
                     bool big = Hash(c, 301) < 0.5f;
-                    DrawBlob(px, w, BackHeight, cx, 1, big ? 9 : 7, big ? 7 : 5, BushEdge, BushBody, BushLight, c);
+                    DrawBlob(px, w, BackHeight, cx, FieldTop, big ? 9 : 7, big ? 7 : 5, BushEdge, BushBody, BushLight, c);
                 }
                 else if (kind < 0.30f)
                 {
                     bool big = Hash(c, 303) < 0.5f;
-                    DrawBlob(px, w, BackHeight, cx, 1, big ? 6 : 4, big ? 4 : 3, RockEdge, RockBody, RockLight, c);
+                    DrawBlob(px, w, BackHeight, cx, FieldTop, big ? 6 : 4, big ? 4 : 3, RockEdge, RockBody, RockLight, c);
                 }
                 else if (kind < 0.58f)
                 {
                     int count = 1 + (int)(Hash(c, 304) * 3f);
                     for (int i = 0; i < count; i++)
-                        DrawFlower(px, w, BackHeight, cx + i * 3 - count, 3,
+                        DrawFlower(px, w, BackHeight, cx + i * 3 - count, FieldTop + 1,
                             Petals[(int)(Hash(c, 305 + i) * Petals.Length) % Petals.Length], tall: Hash(c, 308 + i) < 0.5f);
                 }
             }

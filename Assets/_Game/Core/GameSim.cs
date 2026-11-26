@@ -3,13 +3,16 @@ using System.Collections.Generic;
 
 namespace TaskbarMonster.Core
 {
-    public enum HomeItem { Bowl, Bath, Sack, Ball }
+    public enum HomeItem { Bowl, Bath, Sack, Ball, Basket, Pinwheel, Bed, Mill, Sign }
+
+    /// <summary>Chỗ thú ăn: bát, hoặc máng ở chân cối xay gió.</summary>
+    public enum FoodSource { Bowl, Mill }
 
     public enum PetAction
     {
         Idle, Wander, GoEat, Eat, Beg, Poop, Sleep, Held, Bathe, Dead,
         Hide, PlayToy, Socialize, PlayTogether, Growl, Flee,
-        Emote, WaitTurn, Tease
+        Emote, Tease, EatRare, GoSleep
     }
 
     /// <summary>Biểu cảm lúc rảnh (PetAction.Emote), mỗi tính cách hay làm vài kiểu.</summary>
@@ -19,8 +22,10 @@ namespace TaskbarMonster.Core
     {
         Hatched, Evolved, Ate, Pooped, PoopCleaned, Bathed, Petted,
         FoodAdded, BowlRefilled, HealthLow, HealthCritical, Died, NewEgg, Renamed,
-        Startled, Angry, Delighted, PlayedTogether, Growled, BallKicked,
-        Shoved, Teased, Sulked
+        Angry, Delighted, PlayedTogether, Growled, BallKicked,
+        Teased, Sulked,
+        QuestCompleted, NewQuests, CatalogUnlocked,
+        PinwheelSpun, ToyGivenUp, MillSpun
     }
 
     public readonly struct SimEvent
@@ -46,13 +51,18 @@ namespace TaskbarMonster.Core
         public float ThinkTimer;
         public int HealthBand; // 0 bình thường, 1 dưới mức cảnh báo, 2 nguy kịch
         public string PartnerId;     // bạn đang chơi cùng / con đang gầm gừ
-        public int KicksLeft;        // số lần đá bóng còn lại trong lượt chơi
+        public int KicksLeft;        // số lần đá bóng / vỗ chong chóng còn lại trong lượt chơi
+        public ToyKind ToyTarget;    // món đồ chơi đang đi tìm
+        public FoodSource Food;      // đang đi tới / đang ăn ở bát hay cối xay
+        public float SearchTime;     // đã tìm bao lâu (giây) kể từ lần chơi được gần nhất
+        public bool ResumeToy;       // đang trong lượt chơi: bị nhấc / tắm xong thì tìm tiếp
+        public bool InBed;           // đang ngủ trong ổ
+        public int BedSlot;          // chỗ trong ổ (0 trái, 1 phải)
         public float SocialCooldown; // nghỉ một lúc sau khi chơi / tránh nhau
         public float PlayBudget;     // thời gian tối đa cho một lượt đuổi bóng / đi tìm bạn
         public float GrowlCooldown;  // gầm gừ xong phải chờ một lúc mới gầm gừ lại
         public EmoteKind Emote;      // kiểu biểu cảm khi Action == Emote
-        public float MealLeft;       // bữa ăn dở (giây) khi bị con hung dữ đẩy khỏi bát
-        public float ShoveImmune;    // vừa bị đẩy: một lúc sau không bị đẩy nữa (chờ tối đa một bữa)
+        public float SleepRate;      // năng lượng hồi mỗi giây trong giấc ngủ hiện tại
         public PetAction LastLeisure = PetAction.Idle; // việc rảnh lần trước, để có "quán tính"
     }
 
@@ -70,9 +80,9 @@ namespace TaskbarMonster.Core
         public const float BowlHalfWidth = 6f;
         public const float BathHalfWidth = 10f;
         public const float SackHalfWidth = 4f;
+        public const float BasketHalfWidth = 5.5f;
         const float ReachDistance = 1.5f; // đứng cách bát bao xa thì ăn được
         const float DislikedBathHappiness = 5f;
-        const float MaxWaitTurnSeconds = 300f;
 
         /// <summary>Người chơi đang cầm bát / bồn trên tay (không lưu).</summary>
         public bool BowlHeld { get; private set; }
@@ -97,6 +107,9 @@ namespace TaskbarMonster.Core
         {
             Data = data ?? throw new ArgumentNullException(nameof(data));
             rng = new Random(seed);
+            Data.quests ??= new QuestBoard();
+            Data.catalog ??= new CatalogData();
+            Data.settings ??= new SettingsData();
         }
 
         // ------------------------------------------------------------------ tạo mới
@@ -105,13 +118,14 @@ namespace TaskbarMonster.Core
         {
             var data = new SaveData();
             data.home.bowlFood = Balance.BowlCapacity;
+            data.home.rareFood = Balance.StarterRareFood;
             data.pets.Add(NewEgg(rng, 90f));
             return data;
         }
 
-        public static PetData NewEgg(Random rng, float x)
+        public static PetData NewEgg(Random rng, float x, string speciesId = "slime")
         {
-            var species = SpeciesCatalog.Slime;
+            var species = SpeciesCatalog.Get(speciesId);
             return new PetData
             {
                 id = Guid.NewGuid().ToString("N"),
@@ -126,15 +140,14 @@ namespace TaskbarMonster.Core
 
         public bool IsInBath(float x) => !BathHeld && Math.Abs(x - Data.home.bathX) <= BathHalfWidth;
 
-        bool NearBowl(PetData p) => Math.Abs(p.x - Data.home.bowlX) <= ReachDistance;
 
         public PetRuntime Runtime(PetData p)
         {
             if (runtimes.TryGetValue(p.id, out var rt)) return rt;
             rt = new PetRuntime { HealthBand = HealthBandOf(p.health) };
             if (p.dead) rt.Action = PetAction.Dead;
-            else if (p.asleep) rt.Action = PetAction.Sleep;
             runtimes[p.id] = rt;
+            if (p.asleep && !p.dead) GoToSleep(p, rt); // mở game lúc thú đang ngủ: ngủ nốt một giấc mới (dưới đất)
             return rt;
         }
 
@@ -145,7 +158,11 @@ namespace TaskbarMonster.Core
             if (dt <= 0f) return;
             Data.playSeconds += dt;
             if (relationsDirty) EnsureRelations();
+            if (recordsDirty) EnsureRecords();
+            UpdateBowlCapacity();
+            TickQuests(dt);
             TickBall(dt);
+            TickToys(dt);
             TickRelations(dt);
             for (int i = 0; i < Data.pets.Count; i++) TickPet(Data.pets[i], dt);
         }
@@ -173,6 +190,8 @@ namespace TaskbarMonster.Core
 
             TickNeeds(p, rt, dt);
             if (p.dead) return;
+            // Bộ đếm Alpha tăng ở nhiều chỗ (tắm, đá bóng, xoa đầu, ăn quả hiếm): kiểm tra mỗi tick cho gọn
+            if (p.stage == Stage.Adult && AlphaReady(p)) CheckEvolve(p);
             TickBehaviour(p, rt, dt);
         }
 
@@ -181,8 +200,9 @@ namespace TaskbarMonster.Core
             float h = dt / 3600f;
             var home = Data.home;
 
-            p.energy += (p.asleep ? Balance.EnergyAsleepPerHour : -Balance.EnergyAwakePerHour * Pd(p).EnergyDrain) * h;
-            p.hunger -= Balance.HungerPerHour * h;
+            if (p.asleep) p.energy += rt.SleepRate * dt; // giấc ngủ ngắn: hồi đầy trong 8–15 phút
+            else p.energy -= Balance.EnergyAwakePerHour * Pd(p).EnergyDrain * h;
+            p.hunger -= Balance.HungerPerHour * h * Sp(p).HungerMul;
             p.hygiene -= (Balance.HygienePerHour + Balance.HygienePerPoopPerHour * home.poops.Count) * h;
             p.happiness -= (Balance.HappinessPerHour
                             + (p.hygiene < Balance.LowNeed ? Balance.HappinessDirtyExtraPerHour : 0f)) * h;
@@ -223,7 +243,6 @@ namespace TaskbarMonster.Core
             var pd = Pd(p);
             if (rt.SocialCooldown > 0f) rt.SocialCooldown -= dt;
             if (rt.GrowlCooldown > 0f) rt.GrowlCooldown -= dt;
-            if (rt.ShoveImmune > 0f) rt.ShoveImmune -= dt;
 
             // Các hành động có thời lượng, không bị chen ngang
             switch (rt.Action)
@@ -239,10 +258,13 @@ namespace TaskbarMonster.Core
                     return;
                 case PetAction.Held:
                     return;
+                case PetAction.EatRare:
+                    if ((rt.Timer -= dt) <= 0f) FinishEatRare(p, rt);
+                    return;
                 case PetAction.Eat:
                     // Phần ăn đã lấy khỏi bát lúc bắt đầu; bát bị nhấc / dời giữa bữa thì ngừng,
                     // phần đã ăn được vẫn tính.
-                    if (BowlHeld || !NearBowl(p))
+                    if (!SourceUsable(rt.Food) || !NearFood(p, rt.Food))
                     {
                         Think(p, rt);
                         return;
@@ -259,11 +281,19 @@ namespace TaskbarMonster.Core
                     if ((rt.Timer -= dt) <= 0f) FinishPoop(p, rt);
                     return;
                 case PetAction.Sleep:
-                    // Dậy khi đủ năng lượng, hoặc khi đói lả mà đã đỡ mệt
-                    if (p.energy >= Balance.WakeAtEnergy
-                        || (p.hunger < Balance.BegBelow && p.energy > pd.SleepBelow))
+                    // Ổ bị nhấc lên thì rơi ra ngủ tiếp dưới đất; ổ bị dời thì đi theo ổ
+                    if (rt.InBed)
+                    {
+                        if (BedHeld) rt.InBed = false;
+                        else p.x = BedSlotX(rt.BedSlot);
+                    }
+                    // Dậy khi hết giấc (năng lượng đã đầy), hoặc khi đói lả mà đã đỡ mệt
+                    bool rested = (rt.Timer -= dt) <= 0f;
+                    if (rested || (p.hunger < Balance.BegBelow && p.energy > pd.SleepBelow))
                     {
                         p.asleep = false;
+                        if (rested && rt.InBed) p.happiness = Clamp01x100(p.happiness + Balance.BedHappiness);
+                        rt.InBed = false;
                         Think(p, rt);
                     }
                     return;
@@ -276,39 +306,26 @@ namespace TaskbarMonster.Core
                 return;
             }
 
-            // Bát có thể bị người chơi dời chỗ: việc liên quan tới bát luôn nhắm vị trí hiện tại
+            // Bát / cối xay có thể bị dời chỗ: việc liên quan tới ăn luôn nhắm vị trí hiện tại.
+            // Chỗ đang tới hết đồ ăn mà chỗ kia còn thì đổi sang chỗ kia.
             if (rt.Action == PetAction.GoEat || rt.Action == PetAction.Beg)
             {
-                if (rt.Arrived && !NearBowl(p)) rt.Arrived = false;
-                rt.TargetX = Data.home.bowlX;
+                if (rt.Action == PetAction.GoEat && !FoodAvailable(rt.Food) && AnyFoodAvailable) rt.Food = NearestFood(p);
+                if (rt.Arrived && !NearFood(p, rt.Food)) rt.Arrived = false;
+                rt.TargetX = FoodX(rt.Food);
             }
-            // Đứng cạnh bát chờ con hung dữ ăn xong, rồi quay lại ăn nốt phần dở
-            if (rt.Action == PetAction.WaitTurn)
-            {
-                if (BowlHeld || !BowlBullyFor(p)) { GoTo(rt, PetAction.GoEat, Data.home.bowlX, p.x); return; }
-                // Chờ quá lâu thì đi chỗ khác; phần ăn dở vẫn giữ, lần sau tới bát sẽ ăn nốt
-                if ((rt.Timer += dt) > MaxWaitTurnSeconds) { Think(p, rt); return; }
-                if (rt.Arrived) return; // đứng chờ; chưa tới chỗ đứng thì đi tiếp bên dưới
-            }
-
-            // Chơi có giới hạn: hết giờ (bóng bị đá đi mãi, bạn bỏ đi) thì thôi
-            bool chasing = rt.Action == PetAction.PlayToy || rt.Action == PetAction.Socialize
-                           || (rt.Action == PetAction.Tease && !rt.Arrived);
+            // Đi tìm bạn có giới hạn: hết giờ (bạn bỏ đi) thì thôi. Đồ chơi có giới hạn riêng (5 phút).
+            bool chasing = rt.Action == PetAction.Socialize || (rt.Action == PetAction.Tease && !rt.Arrived);
             if (chasing && (rt.PlayBudget -= dt) <= 0f)
             {
                 Begin(rt, PetAction.Idle, Lerp(1f, 3f, (float)rng.NextDouble()));
                 return;
             }
-            // Bóng và bạn đều di chuyển: đuổi theo vị trí hiện tại
-            if (rt.Action == PetAction.PlayToy && !rt.Arrived)
+            // Đồ chơi và bạn đều di chuyển: đuổi theo vị trí hiện tại
+            if (rt.Action == PetAction.PlayToy && !rt.Arrived && TickToySearch(p, rt, dt))
             {
-                if (BallHeld) { Think(p, rt); return; }
-                rt.TargetX = Data.home.ballX;
-                if (Math.Abs(p.x - Data.home.ballX) <= KickReach && Math.Abs(BallVx) < KickableSpeed)
-                {
-                    Kick(p, rt);
-                    return;
-                }
+                if (rt.Action == PetAction.PlayToy && !rt.Arrived) PeriodicCheck(p, rt, dt); // đứng chờ đồ chơi: vẫn biết đói
+                return;
             }
             if (rt.Action == PetAction.Socialize && !rt.Arrived)
             {
@@ -344,12 +361,21 @@ namespace TaskbarMonster.Core
             }
             else if ((rt.Timer -= dt) <= 0f)
             {
-                // Vừa đá bóng xong: nghỉ một nhịp rồi đuổi tiếp nếu còn lượt
-                if (rt.Action == PetAction.PlayToy && rt.KicksLeft > 0 && !BallHeld) rt.Arrived = false;
-                else Think(p, rt);
+                // Vừa đá bóng / vỗ chong chóng: nghỉ một nhịp rồi chơi tiếp nếu còn lượt
+                if (rt.Action == PetAction.PlayToy && rt.KicksLeft > 0 && !IsStored(rt.ToyTarget)) rt.Arrived = false;
+                else
+                {
+                    if (rt.Action == PetAction.PlayToy) rt.ResumeToy = false; // chơi xong lượt này
+                    Think(p, rt);
+                }
             }
 
-            // Định kỳ xem có nhu cầu gấp nào cần bỏ dở việc đi dạo / đứng chơi không
+            PeriodicCheck(p, rt, dt);
+        }
+
+        /// <summary>Định kỳ xem có nhu cầu gấp nào cần bỏ dở việc đi dạo / đứng chơi không.</summary>
+        void PeriodicCheck(PetData p, PetRuntime rt, float dt)
+        {
             if ((rt.ThinkTimer -= dt) <= 0f)
             {
                 rt.ThinkTimer = 2f;
@@ -357,7 +383,7 @@ namespace TaskbarMonster.Core
                                || rt.Action == PetAction.Hide || rt.Action == PetAction.Emote;
                 bool playing = rt.Action == PetAction.PlayToy || rt.Action == PetAction.Socialize
                                || (rt.Action == PetAction.Tease && !rt.Arrived);
-                bool bowlRefilledWhileBegging = rt.Action == PetAction.Beg && rt.Arrived && BowlAvailable;
+                bool bowlRefilledWhileBegging = rt.Action == PetAction.Beg && rt.Arrived && AnyFoodAvailable;
                 if (((idleish || playing) && HasUrgentNeed(p)) || bowlRefilledWhileBegging)
                     Think(p, rt);
                 else if (idleish)
@@ -369,8 +395,8 @@ namespace TaskbarMonster.Core
         {
             var home = Data.home;
             return p.energy < Pd(p).SleepBelow
-                   || (p.hunger < Balance.HungryBelow && BowlAvailable)
-                   || (p.hunger < Balance.BegBelow && !BowlAvailable);
+                   || (p.hunger < Balance.HungryBelow && AnyFoodAvailable)
+                   || (p.hunger < Balance.BegBelow && !AnyFoodAvailable);
         }
 
         /// <summary>
@@ -385,15 +411,34 @@ namespace TaskbarMonster.Core
 
             // 1) Nhu cầu gấp: luôn thắng, chọn cái gấp nhất (khớp với HasUrgentNeed)
             float sleepNeed = p.energy < pd.SleepBelow ? 1.2f : 0f;
-            float eat = p.hunger < Balance.HungryBelow && BowlAvailable ? 0.5f + (1f - p.hunger / 100f) : 0f;
-            float beg = p.hunger < Balance.BegBelow && !BowlAvailable ? 0.4f + (1f - p.hunger / 100f) * 0.6f : 0f;
+            float eat = p.hunger < Balance.HungryBelow && AnyFoodAvailable ? 0.5f + (1f - p.hunger / 100f) : 0f;
+            float beg = p.hunger < Balance.BegBelow && !AnyFoodAvailable ? 0.4f + (1f - p.hunger / 100f) * 0.6f : 0f;
             if (sleepNeed > 0f || eat > 0f || beg > 0f)
             {
-                if (sleepNeed >= eat && sleepNeed >= beg) GoToSleep(p, rt);
-                else if (eat >= beg) { p.lane = 0; GoTo(rt, PetAction.GoEat, home.bowlX, p.x); }
-                else { p.lane = 0; GoTo(rt, PetAction.Beg, home.bowlX, p.x); }
+                rt.ResumeToy = false; // nhu cầu gấp: bỏ lượt chơi dở
+                if (sleepNeed >= eat && sleepNeed >= beg) SleepNow(p, rt);
+                else if (eat >= beg)
+                {
+                    p.lane = 0;
+                    rt.Food = NearestFood(p); // bát hay cối xay, chỗ nào gần mà còn đồ ăn
+                    GoTo(rt, PetAction.GoEat, FoodX(rt.Food), p.x);
+                }
+                else
+                {
+                    p.lane = 0;
+                    rt.Food = FoodSource.Bowl; // hết sạch đồ ăn: ra bát đòi
+                    GoTo(rt, PetAction.Beg, home.bowlX, p.x);
+                }
                 return;
             }
+
+            // Đang dở lượt chơi (vừa bị nhấc lên thả xuống, vừa tắm xong): tìm tiếp món đồ đó
+            if (rt.ResumeToy && !IsStored(rt.ToyTarget))
+            {
+                StartToySearch(p, rt, rt.ToyTarget, fresh: false);
+                return;
+            }
+            rt.ResumeToy = false;
 
             // 2) Lúc rảnh: tính cách quyết định điểm từng việc
             leisure.Clear();
@@ -406,12 +451,13 @@ namespace TaskbarMonster.Core
             Add(PetAction.Sleep, Sq(1f - p.energy / 100f) * 0.6f * pd.Sleep); // chợp mắt
             Add(PetAction.Wander, (0.35f + R() * 0.2f) * pd.Wander);
             Add(PetAction.Idle, (0.30f + R() * 0.2f) * pd.Idle);
-            if (!BallHeld && p.energy > 30f)
+            if (AnyToyOut && p.energy > 30f)
                 Add(PetAction.PlayToy, (0.22f + R() * 0.2f) * pd.Toy * (p.happiness < 70f ? 1.2f : 1f));
             var friend = rt.SocialCooldown <= 0f ? PickFriend(p) : null;
             if (friend != null) Add(PetAction.Socialize, (0.28f + R() * 0.2f) * pd.Social);
-            var victim = rt.SocialCooldown <= 0f && pd.Tease > 0f ? PickTeaseTarget(p) : null;
-            if (victim != null) Add(PetAction.Tease, (0.22f + R() * 0.2f) * pd.Tease);
+            float tease = TeaseOf(p);
+            var victim = rt.SocialCooldown <= 0f && tease > 0f ? PickTeaseTarget(p) : null;
+            if (victim != null) Add(PetAction.Tease, (0.22f + R() * 0.2f) * tease);
             if (pd.Hide > 0f) Add(PetAction.Hide, (0.25f + R() * 0.25f) * pd.Hide);
 
             // Chọn ngẫu nhiên có trọng số trong các việc gần điểm cao nhất, để thú không máy móc
@@ -432,13 +478,10 @@ namespace TaskbarMonster.Core
             switch (choice)
             {
                 case PetAction.Sleep:
-                    GoToSleep(p, rt);
+                    SleepNow(p, rt);
                     break;
                 case PetAction.PlayToy:
-                    p.lane = 0;
-                    rt.KicksLeft = 2 + rng.Next(3);
-                    rt.PlayBudget = Lerp(20f, 35f, R());
-                    GoTo(rt, PetAction.PlayToy, home.ballX, p.x);
+                    StartToySearch(p, rt, PickToy(p), fresh: true);
                     break;
                 case PetAction.Socialize:
                     rt.PartnerId = friend.id;
@@ -483,10 +526,17 @@ namespace TaskbarMonster.Core
         const float LeisureBand = 0.55f; // việc nào đạt từ 55% điểm cao nhất thì có cơ hội được chọn
         readonly List<(PetAction action, float score)> leisure = new List<(PetAction, float)>();
 
-        void GoToSleep(PetData p, PetRuntime rt)
+        /// <summary>
+        /// Ngủ một giấc 8–15 phút (trong ổ ngắn hơn); năng lượng hồi đều để vừa đầy lúc thức dậy.
+        /// </summary>
+        void GoToSleep(PetData p, PetRuntime rt, bool inBed = false)
         {
             p.asleep = true;
-            Begin(rt, PetAction.Sleep, 0f);
+            float seconds = Lerp(Balance.SleepMinSeconds, Balance.SleepMaxSeconds, (float)rng.NextDouble()) * Sp(p).SleepMul;
+            if (inBed) seconds *= Balance.BedSleepFactor;
+            Begin(rt, PetAction.Sleep, seconds);
+            rt.InBed = inBed;
+            rt.SleepRate = Math.Max(0f, 100f - p.energy) / seconds;
         }
 
         /// <summary>Ngáp, gãi, nhìn quanh…: chọn theo bảng của tính cách; buồn ngủ thì hay ngáp hơn.</summary>
@@ -532,22 +582,25 @@ namespace TaskbarMonster.Core
         {
             switch (rt.Action)
             {
-                case PetAction.GoEat when rt.MealLeft > 0f && !BowlHeld && NearBowl(p):
-                    // quay lại ăn nốt bữa dở (phần ăn đã lấy khỏi bát từ trước)
-                    Begin(rt, PetAction.Eat, rt.MealLeft);
-                    rt.MealLeft = 0f;
-                    break;
                 case PetAction.GoEat:
                 case PetAction.Beg:
                     if (p.hunger < Balance.HungryBelow && StartEat(p, rt)) { }
+                    else if (p.hunger < Balance.HungryBelow && AnyFoodAvailable)
+                    {
+                        rt.Food = NearestFood(p); // chỗ này vừa hết: sang chỗ còn đồ ăn
+                        GoTo(rt, PetAction.GoEat, FoodX(rt.Food), p.x);
+                    }
                     else if (p.hunger < Balance.BegBelow)
                         Begin(rt, PetAction.Beg, 6f); // đứng cạnh bát trống đòi ăn
                     else
                         Begin(rt, PetAction.Idle, 1f);
                     break;
                 case PetAction.PlayToy:
-                    if (Math.Abs(p.x - Data.home.ballX) <= KickReach && Math.Abs(BallVx) < KickableSpeed) Kick(p, rt);
-                    else rt.Arrived = false; // bóng vẫn đang lăn: đuổi tiếp
+                    rt.Arrived = false; // tới chỗ đồ chơi: tick sau TickToySearch quyết định đá / vỗ / chờ
+                    break;
+                case PetAction.GoSleep:
+                    if (!BedHeld && Math.Abs(p.x - BedSlotX(rt.BedSlot)) <= 1.5f) GoToSleep(p, rt, inBed: true);
+                    else GoToSleep(p, rt); // ổ bị nhấc đi giữa đường: ngủ luôn tại chỗ
                     break;
                 case PetAction.Socialize:
                     var friend = FindPet(rt.PartnerId);
@@ -556,10 +609,6 @@ namespace TaskbarMonster.Core
                     break;
                 case PetAction.Hide:
                     Begin(rt, PetAction.Hide, Lerp(8f, 16f, (float)rng.NextDouble())); // ngồi nép một lúc
-                    break;
-                case PetAction.WaitTurn:
-                    rt.Dir = Math.Sign(Data.home.bowlX - p.x); // tới chỗ chờ: quay lại nhìn bát
-                    if (rt.Dir == 0) rt.Dir = 1;
                     break;
                 case PetAction.Tease:
                     var target = FindPet(rt.PartnerId);
@@ -572,14 +621,13 @@ namespace TaskbarMonster.Core
             }
         }
 
-        /// <summary>Lấy một phần khỏi bát và bắt đầu ăn (5 phút). False nếu không ăn được.</summary>
+        /// <summary>Lấy một phần khỏi bát / máng cối xay và bắt đầu ăn (5 phút). False nếu không ăn được.</summary>
         bool StartEat(PetData p, PetRuntime rt)
         {
-            if (!BowlAvailable || !NearBowl(p)) return false;
-            Data.home.bowlFood--;
-            rt.MealLeft = 0f;
+            if (!FoodAvailable(rt.Food) || !NearFood(p, rt.Food)) return false;
+            if (rt.Food == FoodSource.Mill) Data.home.millFood--;
+            else Data.home.bowlFood--;
             Begin(rt, PetAction.Eat, Balance.EatSeconds);
-            if (Pd(p).HogsBowl) ShoveFromBowl(p); // hung dữ: đẩy những con không phải bạn ra khỏi bát
             return true;
         }
 
@@ -597,9 +645,7 @@ namespace TaskbarMonster.Core
             Events.Add(new SimEvent(SimEventType.Ate, p));
             CheckEvolve(p);
 
-            // Còn đói thì ăn tiếp — trừ con hung dữ đang bắt con khác chờ: nhường một lượt
-            bool othersWaiting = Pd(p).HogsBowl && AnyoneWaitingForBowl();
-            if (!othersWaiting && p.hunger < Balance.HungryBelow && StartEat(p, rt)) return;
+            if (p.hunger < Balance.HungryBelow && StartEat(p, rt)) return; // còn đói thì ăn tiếp
             Think(p, rt);
         }
 
@@ -607,8 +653,9 @@ namespace TaskbarMonster.Core
         {
             p.hygiene = 100f;
             p.AddCounter("baths");
+            QuestProgress("bath");
             Events.Add(new SimEvent(SimEventType.Bathed, p));
-            if (Pd(p).LikesBath)
+            if (LikesBath(p))
                 p.happiness = Clamp01x100(p.happiness + Balance.BatheHappiness);
             else
             {
@@ -633,7 +680,7 @@ namespace TaskbarMonster.Core
             var species = SpeciesCatalog.Get(p.speciesId);
             if (p.stage == Stage.Baby && p.growth >= species.TeenGrowth) SetStage(p, Stage.Teen, SimEventType.Evolved);
             else if (p.stage == Stage.Teen && p.growth >= species.AdultGrowth) SetStage(p, Stage.Adult, SimEventType.Evolved);
-            // Adult -> Alpha: điều kiện đặc thù từng loài, làm ở M3
+            else if (p.stage == Stage.Adult && AlphaReady(p)) SetStage(p, Stage.Alpha, SimEventType.Evolved);
         }
 
         void Hatch(PetData p, PetRuntime rt)
@@ -647,6 +694,7 @@ namespace TaskbarMonster.Core
             }
             p.hunger = 60f; // vừa nở thì hơi đói, để người chơi thấy ngay vòng cho ăn
             SetStage(p, Stage.Baby, SimEventType.Hatched);
+            RecordHatch(p);
             Think(p, rt);
         }
 
@@ -659,6 +707,7 @@ namespace TaskbarMonster.Core
             p.defense = Math.Max(p.defense, stats.Defense);
             p.speed = Math.Max(p.speed, stats.Speed);
             Events.Add(new SimEvent(evt, p));
+            Unlock(p, stage);
         }
 
         void Die(PetData p, PetRuntime rt)
@@ -666,6 +715,7 @@ namespace TaskbarMonster.Core
             p.dead = true;
             p.asleep = false;
             rt.Action = PetAction.Dead;
+            RecordDeath(p);
             Events.Add(new SimEvent(SimEventType.Died, p));
         }
 
@@ -688,6 +738,7 @@ namespace TaskbarMonster.Core
             if (i < 0) return false;
             poops.RemoveAt(i);
             Events.Add(new SimEvent(SimEventType.PoopCleaned, null));
+            QuestProgress("clean");
             return true;
         }
 
@@ -697,11 +748,11 @@ namespace TaskbarMonster.Core
             if (p.dead || p.stage == Stage.Egg || p.petCooldown > 0f) return false;
             var pd = Pd(p);
             p.petCooldown = Balance.PetCooldownSeconds;
-            // Nhút nhát: vài lần đầu giật mình, chỉ vui một chút; quen rồi thì vui hơn bình thường
-            bool startled = p.GetCounter("petted") < pd.StartleUntilPets;
-            p.happiness = Clamp01x100(p.happiness + Balance.PetHappiness * (startled ? 0.3f : pd.PetHappinessMul));
+            // Thân thiện, nhút nhát thích được xoa hơn con thường (hệ số theo tính cách)
+            p.happiness = Clamp01x100(p.happiness + Balance.PetHappiness * pd.PetHappinessMul * Sp(p).PetHappinessMul);
             p.AddCounter("petted");
-            Events.Add(new SimEvent(startled ? SimEventType.Startled : SimEventType.Petted, p));
+            Events.Add(new SimEvent(SimEventType.Petted, p));
+            QuestProgress("pet");
             return true;
         }
 
@@ -716,6 +767,7 @@ namespace TaskbarMonster.Core
             }
             rt.Action = PetAction.Held;
             rt.Arrived = true;
+            rt.InBed = false;
             if (p.stage == Stage.Egg) return;
 
             // Hung dữ ghét bị nhấc, nghịch ngợm thì khoái
@@ -735,17 +787,23 @@ namespace TaskbarMonster.Core
             if (p.stage == Stage.Egg)
                 Begin(rt, PetAction.Idle, 0f);
             else if (IsInBath(p.x))
-                Begin(rt, PetAction.Bathe, Balance.BatheSeconds);
+                Begin(rt, PetAction.Bathe, Balance.BatheSeconds); // tắm xong, Think sẽ cho tìm đồ chơi tiếp
+            else if (rt.ResumeToy && !IsStored(rt.ToyTarget))
+                StartToySearch(p, rt, rt.ToyTarget, fresh: false); // vẫn nhớ món đồ đang tìm
             else
                 Begin(rt, PetAction.Idle, Lerp(0.8f, 2f, (float)rng.NextDouble()));
         }
 
-        /// <summary>Đổ thêm đồ ăn vào bát (từ túi). False nếu bát đã đầy.</summary>
-        public bool AddFood(int portions = 1)
+        /// <summary>Đổ thêm đồ ăn vào bát hoặc máng cối xay (từ túi). False nếu đã đầy.</summary>
+        public bool AddFood(int portions = 1, FoodSource target = FoodSource.Bowl)
         {
             var home = Data.home;
-            if (portions <= 0 || home.bowlFood >= home.bowlCapacity) return false;
-            home.bowlFood = Math.Min(home.bowlCapacity, home.bowlFood + portions);
+            int food = target == FoodSource.Mill ? home.millFood : home.bowlFood;
+            if (portions <= 0 || food >= home.bowlCapacity) return false;
+            int added = Math.Min(home.bowlCapacity, food + portions) - food;
+            if (target == FoodSource.Mill) home.millFood += added;
+            else home.bowlFood += added;
+            QuestProgress("food", added);
             Events.Add(new SimEvent(SimEventType.FoodAdded, null));
             return true;
         }
@@ -759,6 +817,18 @@ namespace TaskbarMonster.Core
             {
                 BallHeld = held;
                 if (held) BallVx = 0f;
+                heldBallX = -1f;
+            }
+            else if (item == HomeItem.Pinwheel)
+            {
+                PinwheelHeld = held;
+                heldPinwheelX = -1f;
+            }
+            else if (item == HomeItem.Bed) BedHeld = held;
+            else if (item == HomeItem.Mill)
+            {
+                MillHeld = held;
+                heldMillX = -1f;
             }
         }
 
@@ -770,21 +840,46 @@ namespace TaskbarMonster.Core
                 ThrowBall(x, 0f);
                 return;
             }
-            float half = item == HomeItem.Bowl ? BowlHalfWidth : item == HomeItem.Bath ? BathHalfWidth : SackHalfWidth;
+            float half = item == HomeItem.Bowl ? BowlHalfWidth : item == HomeItem.Bath ? BathHalfWidth
+                       : item == HomeItem.Basket ? BasketHalfWidth : item == HomeItem.Pinwheel ? PinwheelHalfWidth
+                       : item == HomeItem.Bed ? BedHalfWidth : item == HomeItem.Mill ? MillHalfWidth
+                       : item == HomeItem.Sign ? SignHalfWidth : SackHalfWidth;
             x = Clamp(x, half, Math.Max(half, RoomWidth - half));
             if (item == HomeItem.Bowl) Data.home.bowlX = x;
             else if (item == HomeItem.Bath) Data.home.bathX = x;
+            else if (item == HomeItem.Basket) Data.home.basketX = x;
+            else if (item == HomeItem.Pinwheel) Data.home.pinwheelX = x;
+            else if (item == HomeItem.Bed) Data.home.bedX = x;
+            else if (item == HomeItem.Mill) Data.home.millX = x;
+            else if (item == HomeItem.Sign) Data.home.signX = x;
             else Data.home.sackX = x;
             HoldItem(item, false);
         }
 
         public bool CanAddEgg => Data.pets.Count < MaxPets;
 
+        /// <summary>Tấm bảng thu nhỏ dải: chỉ là nút bấm, thú không đụng tới.</summary>
+        public const float SignHalfWidth = 7f;
+
+        /// <summary>
+        /// Có con cần người chơi để ý ngay không: đói lả, sức khỏe dưới 10, hoặc đã mất (còn mộ).
+        /// Tấm bảng nhỏ hiện dấu "!" khi dải đang thu nhỏ.
+        /// </summary>
+        public bool AnyPetNeedsHelp()
+        {
+            foreach (var p in Data.pets)
+            {
+                if (p.stage == Stage.Egg) continue;
+                if (p.dead || p.health < 10f || p.hunger < 10f) return true;
+            }
+            return false;
+        }
+
         /// <summary>Lấy một quả trứng (từ quầy trứng) đặt ở vị trí x. Null nếu đã hết ô nhà.</summary>
-        public PetData AddEgg(float x)
+        public PetData AddEgg(float x, string speciesId = "slime")
         {
             if (!CanAddEgg) return null;
-            var egg = NewEgg(rng, Clamp(x, Balance.EdgeMargin, Math.Max(Balance.EdgeMargin, RoomWidth - Balance.EdgeMargin)));
+            var egg = NewEgg(rng, Clamp(x, Balance.EdgeMargin, Math.Max(Balance.EdgeMargin, RoomWidth - Balance.EdgeMargin)), speciesId);
             Data.pets.Add(egg);
             Events.Add(new SimEvent(SimEventType.NewEgg, egg));
             return egg;
@@ -797,6 +892,8 @@ namespace TaskbarMonster.Core
             string clean = Names.Sanitize(newName);
             if (clean == null) return false;
             p.name = clean;
+            var rec = FindRecord(p.id);
+            if (rec != null) rec.name = clean;
             Events.Add(new SimEvent(SimEventType.Renamed, p));
             return true;
         }
@@ -806,7 +903,7 @@ namespace TaskbarMonster.Core
         {
             int i = Data.pets.IndexOf(dead);
             if (i < 0 || !dead.dead) return null;
-            var egg = NewEgg(rng, dead.x);
+            var egg = NewEgg(rng, dead.x, dead.speciesId); // trứng mới cùng loài
             Data.pets[i] = egg;
             runtimes.Remove(dead.id);
             RemoveRelationsTo(dead.id);

@@ -8,6 +8,7 @@ namespace TaskbarMonster.Platform
     ///
     ///   Active  (đang kéo, đang nhảy/rơi, chuột lại gần thú): vẽ mọi frame, đồng bộ VSync ~60–75 FPS
     ///   Idle    (thú tự sinh hoạt): ~30 FPS, cũng đồng bộ VSync để nhịp đều
+    ///   Mini    (dải thu về tấm bảng nhỏ): 20 lần/s — đủ để không lỡ cú bấm chuột
     ///   Hidden  (ẩn từ icon khay / có app toàn màn hình): logic 5 lần/s
     ///
     /// Bất kỳ script nào cần mượt chỉ việc gọi RequestActive() mỗi frame; Active được giữ thêm
@@ -18,12 +19,14 @@ namespace TaskbarMonster.Platform
     {
         const float ActiveHoldSeconds = 0.6f;
         const int HiddenUpdateRate = 5;
+        const int MiniUpdateRate = 20;
 
         public static bool Hidden { get; set; }
+        public static bool Minimized { get; set; }
 
         static float activeUntil;
 
-        enum Mode { None, Hidden, Idle, Active }
+        enum Mode { None, Hidden, Mini, Idle, Active }
         Mode mode = Mode.None;
 
         public static void RequestActive() =>
@@ -33,6 +36,7 @@ namespace TaskbarMonster.Platform
         {
             Mode want = Hidden ? Mode.Hidden
                       : Time.unscaledTime < activeUntil ? Mode.Active
+                      : Minimized ? Mode.Mini
                       : Mode.Idle;
             if (want == mode) return;
             mode = want;
@@ -57,6 +61,11 @@ namespace TaskbarMonster.Platform
                     Application.targetFrameRate = HiddenUpdateRate;
                     OnDemandRendering.renderFrameInterval = 1;
                     break;
+                case Mode.Mini:
+                    QualitySettings.vSyncCount = 0;
+                    Application.targetFrameRate = MiniUpdateRate;
+                    OnDemandRendering.renderFrameInterval = 1;
+                    break;
             }
         }
 
@@ -76,6 +85,7 @@ namespace TaskbarMonster.Platform
         {
             activeUntil = 0f;
             Hidden = false;
+            Minimized = false;
         }
     }
 }

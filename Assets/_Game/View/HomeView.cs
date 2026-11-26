@@ -13,6 +13,9 @@ namespace TaskbarMonster.View
     ///   - Bồn tắm: thả thú vào để tắm.
     ///   - Phân: bấm để dọn — phân nảy lên, co lại rồi "phụt" thành khói kèm tia lấp lánh.
     ///   - Quả bóng: kéo rồi vung tay thả ra là ném (bóng lăn theo đà); bấm nhẹ là đá khẽ.
+    ///   - Giỏ thức ăn hiếm: bấm vào thân giỏ (còn quả) là cầm một quả, thả lên thú để cho ăn
+    ///     (thả trượt thì quả bay về giỏ). Cầm vào quai thì dời giỏ đi, kể cả khi giỏ còn quả;
+    ///     giỏ rỗng thì cầm chỗ nào cũng là dời giỏ.
     ///     Thú cũng tự đá bóng (Core quyết định), bóng nảy lên mỗi cú đá.
     /// </summary>
     public class HomeView : MonoBehaviour
@@ -35,6 +38,7 @@ namespace TaskbarMonster.View
             public float Vy, Squash, Angle;
             public float ThrowVx;   // vận tốc ngang lúc vung tay (pixel màn hình / giây)
             public float HopT;      // nảy lên khi bị đá
+            public GroundShadow Shadow;
         }
 
         const float HopSeconds = 0.25f;
@@ -43,7 +47,7 @@ namespace TaskbarMonster.View
         sealed class Grain
         {
             public Transform T;
-            public float Vy, StopY;
+            public float Vy, StopY, TargetX;
         }
 
         /// <summary>Hiệu ứng dọn một bãi phân.</summary>
@@ -61,7 +65,35 @@ namespace TaskbarMonster.View
         const float SparkleTime = 0.45f;  // tia bay ra
 
         GameSim sim;
-        Item bowl, bath, sack, ball;
+        Item bowl, bath, sack, ball, basket, pinwheel, bed, mill, sign;
+
+        /// <summary>Bấm (không kéo) vào tấm bảng: GameController thu nhỏ / mở lại dải.</summary>
+        public event System.Action SignTapped;
+
+        /// <summary>Dải đang thu về tấm bảng nhỏ: chỉ tấm bảng còn nhận chuột và được vẽ.</summary>
+        public bool Minimized { get; set; }
+
+        /// <summary>Hiện dấu "!" trên tấm bảng nhỏ (có con cần để ý).</summary>
+        public bool SignAlert { get; set; }
+
+        // Khi thu nhỏ, InputBridge tắt chuột cho mọi thứ; căn nhà (chỉ tấm bảng) đọc giá trị thô
+        static Vector2 PointerPos => InputBridge.Muted ? InputBridge.RawPosition : InputBridge.Position;
+        static bool PointerHeld => InputBridge.Muted ? InputBridge.RawHeld : InputBridge.Held;
+        static bool PointerDown => InputBridge.Muted ? InputBridge.RawDown : InputBridge.Down;
+
+        /// <summary>Con trỏ có đang trên tấm bảng không (vùng đặc duy nhất khi thu nhỏ).</summary>
+        public bool SignHit(Vector2 p) => sign.Sr.enabled && Contains(sign.Sr, p, 3f);
+        float pinwheelRot;               // góc quay tích luỹ (đơn vị: khung hình)
+        float millRot;                   // cối xay: 8 bước 45° một vòng, xen kẽ 2 khung
+        const float PinwheelFramesPerRev = PixelSprites.PinwheelFrames;
+
+        // Quả mọng đang cầm từ giỏ
+        enum BerryState { None, Dragging, Returning }
+        BerryState berryState;
+        SpriteRenderer berry, basketLabelBg, basketLabelText;
+        Vector2 berryPos, berryFrom;
+        float berryT;
+        const float BerryReturnSeconds = 0.25f;
         float ballRoll, lastBallX;
         float pourTimer;
         readonly Dictionary<int, SpriteRenderer> poops = new Dictionary<int, SpriteRenderer>();
@@ -78,8 +110,28 @@ namespace TaskbarMonster.View
             view.sim = sim;
             view.bath = view.NewItem(HomeItem.Bath, "Bath", 1);
             view.bowl = view.NewItem(HomeItem.Bowl, "Bowl", 2);
-            view.sack = view.NewItem(HomeItem.Sack, "FoodSack", 4);
-            view.ball = view.NewItem(HomeItem.Ball, "Ball", 4);
+            view.sack = view.NewItem(HomeItem.Sack, "FoodSack", 3);
+            view.ball = view.NewItem(HomeItem.Ball, "Ball", 3);
+            view.basket = view.NewItem(HomeItem.Basket, "RareBasket", 3);
+            view.bed = view.NewItem(HomeItem.Bed, "Bed", 1);
+            view.bed.Sr.sprite = PixelSprites.Bed;
+            view.pinwheel = view.NewItem(HomeItem.Pinwheel, "Pinwheel", 2);
+            view.pinwheel.Sr.sprite = PixelSprites.Pinwheel(0);
+            // Đồ đạc ở dải 1–3, thú đang dùng đồ ở dải 4 (xem PetView): cối xay là một khối liền
+            view.sign = view.NewItem(HomeItem.Sign, "HideSign", 3);
+            view.sign.Sr.sprite = PixelSprites.Sign(false, false);
+            view.sign.Sr.gameObject.layer = StripCamera.MiniLayer; // camera vẫn vẽ nó khi thu nhỏ
+            view.mill = view.NewItem(HomeItem.Mill, "Windmill", 1);
+            view.mill.Sr.sprite = PixelSprites.Mill(0, sim.Data.home.millFood, sim.Data.home.bowlCapacity);
+            view.basket.Sr.sprite = PixelSprites.Basket(sim.Data.home.rareFood);
+            view.berry = view.NewSprite("Berry", 9);
+            view.berry.sprite = PixelSprites.Berry;
+            view.berry.enabled = false;
+            view.basketLabelBg = view.NewSprite("BasketLabelBg", 12);
+            view.basketLabelBg.sprite = PixelSprites.White;
+            view.basketLabelBg.color = UiCanvas.Panel;
+            view.basketLabelText = view.NewSprite("BasketLabel", 13);
+            view.basketLabelText.color = UiCanvas.Ink;
             view.ball.Sr.sprite = PixelSprites.Ball(0);
             view.lastBallX = sim.Data.home.ballX;
             view.bath.Sr.sprite = PixelSprites.Bath;
@@ -92,11 +144,13 @@ namespace TaskbarMonster.View
         void OnDestroy()
         {
             HitRegistry.Unregister(hitTest);
-            foreach (var item in new[] { bowl, bath, sack, ball })
+            foreach (var item in new[] { bowl, bath, sack, ball, basket, pinwheel, bed, mill, sign })
                 if (item != null && item.Dragged) HitRegistry.CaptureCount--;
+            if (berryState == BerryState.Dragging) HitRegistry.CaptureCount--;
         }
 
-        Item NewItem(HomeItem kind, string name, int order) => new Item { Kind = kind, Sr = NewSprite(name, order) };
+        Item NewItem(HomeItem kind, string name, int order) =>
+            new Item { Kind = kind, Sr = NewSprite(name, order), Shadow = new GroundShadow(transform, name + "Shadow") };
 
         SpriteRenderer NewSprite(string name, int order)
         {
@@ -112,15 +166,31 @@ namespace TaskbarMonster.View
             float s = PixelGrid.Scale;
             float dt = Time.deltaTime;
             var home = sim.Data.home;
-            Vector2 m = InputBridge.Position;
+            Vector2 m = PointerPos;
+
+            sign.Sr.sprite = PixelSprites.Sign(Minimized, Minimized && SignAlert);
+            if (Minimized)
+            {
+                // Chỉ còn tấm bảng: kéo được, bấm để mở lại
+                if (PointerDown && !InputBridge.Consumed) TryGrab(sign, m);
+                UpdateItem(sign, home.signX, m, dt, s);
+                if (sign.Dragged || SignHit(m)) FramePacer.RequestActive();
+                return;
+            }
 
             bowl.Sr.sprite = PixelSprites.Bowl(home.bowlFood, home.bowlCapacity);
+            basket.Sr.sprite = PixelSprites.Basket(home.rareFood);
+            // Đồ chơi cất trong khay thì không hiện trên sân
+            SetShown(ball, !home.ballStored);
+            SetShown(pinwheel, !home.pinwheelStored);
+            SetShown(mill, !home.millStored);
 
             // Thú (order -10) đã nhận cú bấm nếu nó đứng đè lên đồ đạc.
             // Thứ tự ưu tiên theo lớp vẽ: túi > bát > bồn > phân.
             if (InputBridge.Down && !InputBridge.Consumed)
             {
-                if (TryGrab(ball, m) || TryGrab(sack, m) || TryGrab(bowl, m) || TryGrab(bath, m)) { }
+                if (TryTakeBerry(m) || TryGrab(ball, m) || TryGrab(pinwheel, m) || TryGrab(sign, m) || TryGrab(basket, m)
+                    || TryGrab(sack, m) || TryGrab(bowl, m) || TryGrab(mill, m) || TryGrab(bath, m) || TryGrab(bed, m)) { }
                 else
                 {
                     int cleaned = -1;
@@ -145,6 +215,15 @@ namespace TaskbarMonster.View
             UpdateItem(bowl, home.bowlX, m, dt, s);
             UpdateItem(sack, home.sackX, m, dt, s);
             UpdateItem(ball, home.ballX, m, dt, s);
+            UpdateItem(basket, home.basketX, m, dt, s);
+            UpdateItem(bed, home.bedX, m, dt, s);
+            UpdateItem(pinwheel, home.pinwheelX, m, dt, s);
+            UpdatePinwheel(dt);
+            UpdateItem(mill, home.millX, m, dt, s);
+            UpdateMill(dt);
+            UpdateItem(sign, home.signX, m, dt, s);
+            UpdateBerry(m, dt, s);
+            UpdateBasketLabel(m, s);
             UpdateBallRoll();
             UpdatePouring(dt, s);
             UpdateGrains(dt, s);
@@ -154,7 +233,7 @@ namespace TaskbarMonster.View
 
         bool TryGrab(Item item, Vector2 m)
         {
-            if (item.Dragged || item.Falling || !Contains(item.Sr, m, 3f)) return false;
+            if (!item.Sr.enabled || item.Dragged || item.Falling || !Contains(item.Sr, m, 3f)) return false;
             InputBridge.Consume();
             item.Dragged = true;
             item.Moved = false;
@@ -169,6 +248,12 @@ namespace TaskbarMonster.View
         {
             float floor = GroundView.FloorScreenY;
             float k = s / 4f;
+            if (!item.Sr.enabled)
+            {
+                item.Shadow.Visible = false;
+                return;
+            }
+            item.Shadow.Visible = true;
 
             if (item.Dragged)
             {
@@ -182,9 +267,12 @@ namespace TaskbarMonster.View
                     float before = item.Pos.x;
                     item.Pos = m + item.GrabOffset;
                     if (dt > 0f) item.ThrowVx = Mathf.Lerp(item.ThrowVx, (item.Pos.x - before) / dt, 0.35f);
+                    // Đồ chơi đang cầm: báo chỗ cho thú đang tìm nó đi theo bên dưới
+                    if (item.Kind == HomeItem.Ball || item.Kind == HomeItem.Pinwheel || item.Kind == HomeItem.Mill)
+                        sim.SetHeldToyX(item.Kind, PixelGrid.ToArt(item.Pos.x));
                 }
 
-                if (!InputBridge.Held)
+                if (!PointerHeld)
                 {
                     item.Dragged = false;
                     HitRegistry.CaptureCount--;
@@ -199,6 +287,21 @@ namespace TaskbarMonster.View
                         float dir = m.x <= item.Pos.x ? 1f : -1f;
                         sim.ThrowBall(sim.Data.home.ballX, dir * 45f);
                         item.HopT = HopSeconds;
+                    }
+                    else if (item.Kind == HomeItem.Pinwheel)
+                    {
+                        sim.SpinPinwheel(2.5f); // bấm vào chong chóng: cánh quay vù
+                        item.Squash = 0.12f;
+                    }
+                    else if (item.Kind == HomeItem.Mill)
+                    {
+                        sim.SpinMill(1.2f); // cối xay nặng hơn: quay chậm, lâu dừng
+                        item.Squash = 0.08f;
+                    }
+                    else if (item.Kind == HomeItem.Sign)
+                    {
+                        item.Squash = 0.15f;
+                        SignTapped?.Invoke(); // thu nhỏ / mở lại dải
                     }
                     else
                     {
@@ -216,6 +319,7 @@ namespace TaskbarMonster.View
                     item.Pos.y = floor;
                     item.Falling = false;
                     item.Squash = 0.2f;
+                    SoundFx.Play(Sfx.ItemDrop);
                     float x = PixelGrid.ToArt(item.Pos.x);
                     if (item.Kind == HomeItem.Sack) x = AvoidBowl(x);
                     if (item.Kind == HomeItem.Ball) sim.ThrowBall(x, item.ThrowVx / s); // lăn tiếp theo đà
@@ -251,8 +355,112 @@ namespace TaskbarMonster.View
             if (item.Dragged || item.Falling || item.Squash > 0f || item.HopT > 0f) FramePacer.RequestActive();
 
             item.Sr.transform.position = new Vector3(Mathf.Round(item.Pos.x), Mathf.Round(item.Pos.y + hop), 0f);
+            if (item.Sr.sprite != null)
+                item.Shadow.Place(item.Pos.x, floor, Mathf.RoundToInt(item.Sr.sprite.rect.width) + 4, item.Pos.y + hop);
             item.Sr.transform.localScale = new Vector3(sx * s, sy * s, 1f);
             item.Sr.transform.localEulerAngles = new Vector3(0f, 0f, item.Angle);
+        }
+
+        // ------------------------------------------------------------------ thức ăn hiếm
+
+        /// <summary>Bấm vào giỏ còn quả: cầm một quả lên (giỏ rỗng thì để TryGrab kéo giỏ).</summary>
+        bool TryTakeBerry(Vector2 m)
+        {
+            if (berryState != BerryState.None || sim.Data.home.rareFood <= 0) return false;
+            if (basket.Dragged || basket.Falling || !Contains(basket.Sr, m, 3f)) return false;
+            // Bấm vào quai (phía trên thân giỏ) là dời giỏ, để TryGrab xử lý
+            float bodyTop = basket.Sr.bounds.min.y + PixelSprites.BasketBodyHeight * PixelGrid.Scale;
+            if (m.y >= bodyTop) return false;
+            InputBridge.Consume();
+            berryState = BerryState.Dragging;
+            berryPos = m;
+            HitRegistry.CaptureCount++;
+            return true;
+        }
+
+        void UpdateBerry(Vector2 m, float dt, float s)
+        {
+            if (berryState == BerryState.None)
+            {
+                if (berry.enabled) berry.enabled = false;
+                return;
+            }
+            FramePacer.RequestActive();
+            berry.enabled = true;
+
+            if (berryState == BerryState.Dragging)
+            {
+                berryPos = m + new Vector2(0f, -2f * s); // quả nằm ngay dưới mũi chuột
+                if (!InputBridge.Held)
+                {
+                    HitRegistry.CaptureCount--;
+                    var target = PetView.PickAt(m);
+                    if (target != null && sim.FeedRare(target.Data))
+                    {
+                        SoundFx.Play(Sfx.RareEat);
+                        berryState = BerryState.None; // thú đã ngoạm quả
+                        berry.enabled = false;
+                        return;
+                    }
+                    berryState = BerryState.Returning; // thả trượt: bay về giỏ
+                    berryFrom = berryPos;
+                    berryT = 0f;
+                }
+            }
+            else
+            {
+                berryT += dt;
+                float k = Mathf.Clamp01(berryT / BerryReturnSeconds);
+                var to = new Vector2(basket.Pos.x, basket.Pos.y + 4f * s);
+                berryPos = Vector2.Lerp(berryFrom, to, k * k);
+                if (k >= 1f)
+                {
+                    berryState = BerryState.None;
+                    berry.enabled = false;
+                    basket.Squash = 0.12f;
+                    return;
+                }
+            }
+            berry.transform.position = new Vector3(Mathf.Round(berryPos.x), Mathf.Round(berryPos.y), 0f);
+            berry.transform.localScale = new Vector3(s, s, 1f);
+        }
+
+        /// <summary>Rê chuột lên giỏ: hiện số quả đang có.</summary>
+        void UpdateBasketLabel(Vector2 m, float s)
+        {
+            bool show = berryState == BerryState.None && !basket.Dragged && Contains(basket.Sr, m, 3f);
+            basketLabelBg.enabled = basketLabelText.enabled = show;
+            if (!show) return;
+            string label = $"Thức ăn hiếm: {sim.Data.home.rareFood}";
+            int u = PixelText.UiScale;
+            float w = (PixelText.Measure(label) + 4) * u, h = (PixelText.LineHeight + 1) * u;
+            var b = basket.Sr.bounds;
+            float x = Mathf.Clamp(Mathf.Round(b.center.x - w / 2f), 0f, Mathf.Max(0f, Screen.width - w));
+            float y = Mathf.Round(b.max.y + s);
+            basketLabelBg.transform.position = new Vector3(x, y, 0f);
+            basketLabelBg.transform.localScale = new Vector3(w, h, 1f);
+            basketLabelText.sprite = PixelText.Get(label);
+            basketLabelText.transform.position = new Vector3(x + 2 * u, y, 0f);
+            basketLabelText.transform.localScale = new Vector3(u, u, 1f);
+        }
+
+        /// <summary>Hoàn thành nhiệm vụ: giỏ nảy lên, toả khói và tia lấp lánh (quả mới vào giỏ).</summary>
+        void Celebrate(Item item)
+        {
+            item.HopT = HopSeconds;
+            float s = PixelGrid.Scale;
+            var fx = new CleanFx { Base = new Vector2(item.Pos.x, item.Pos.y + 2f * s), T = HopTime + ShrinkTime };
+            SpawnPoof(fx, s);
+            cleanFx.Add(fx);
+        }
+
+        /// <summary>Tiến hoá Alpha: khói và tia lấp lánh toả ra quanh con thú (điểm gốc = chân thú, pixel màn hình).</summary>
+        public void CelebrateAt(Vector2 basePos)
+        {
+            float s = PixelGrid.Scale;
+            var fx = new CleanFx { Base = basePos + new Vector2(0f, 4f * s), T = HopTime + ShrinkTime };
+            SpawnPoof(fx, s);
+            cleanFx.Add(fx);
         }
 
         /// <summary>Sọc bóng trượt theo quãng đường bóng đi được, nên trông như lăn thật.</summary>
@@ -265,10 +473,49 @@ namespace TaskbarMonster.View
             if (sim.BallVx != 0f) FramePacer.RequestActive(); // bóng đang lăn: cần khung hình mượt
         }
 
+        void SetShown(Item item, bool shown)
+        {
+            if (item.Sr.enabled == shown) return;
+            if (!shown && item.Dragged) HitRegistry.CaptureCount--;
+            item.Sr.enabled = shown;
+            item.Dragged = item.Falling = false;
+            if (!shown) item.Shadow.Visible = false;
+        }
+
+        /// <summary>Cánh chong chóng: đổi khung theo tốc độ quay (Core giữ tốc độ, view chỉ vẽ).</summary>
+        void UpdatePinwheel(float dt)
+        {
+            if (!pinwheel.Sr.enabled) return;
+            float spin = pinwheel.Dragged ? 0f : sim.PinwheelSpin;
+            if (spin > 0f)
+            {
+                pinwheelRot += spin * PinwheelFramesPerRev * dt;
+                FramePacer.RequestActive(); // cánh đang quay: cần khung hình mượt
+            }
+            pinwheel.Sr.sprite = PixelSprites.Pinwheel(Mathf.FloorToInt(pinwheelRot));
+        }
+
+        /// <summary>Cối xay: máng hiện lượng đồ ăn, cánh xen kẽ 2 khung theo tốc độ quay.</summary>
+        void UpdateMill(float dt)
+        {
+            if (!mill.Sr.enabled) return;
+            float spin = mill.Dragged ? 0f : sim.MillSpin;
+            if (spin > 0f)
+            {
+                millRot += spin * 8f * dt;
+                FramePacer.RequestActive();
+            }
+            var home = sim.Data.home;
+            mill.Sr.sprite = PixelSprites.Mill(Mathf.FloorToInt(millRot), home.millFood, home.bowlCapacity);
+        }
+
         /// <summary>Sự kiện của căn nhà (GameController chuyển tới).</summary>
         public void OnSimEvent(SimEvent e)
         {
             if (e.Type == SimEventType.BallKicked) ball.HopT = HopSeconds;
+            if (e.Type == SimEventType.QuestCompleted) Celebrate(basket);
+            if (e.Type == SimEventType.PinwheelSpun) pinwheel.Squash = 0.1f;
+            if (e.Type == SimEventType.MillSpun) mill.Squash = 0.06f;
         }
 
         /// <summary>Túi rơi đè lên bát thì đẩy sang bên cạnh, để bát luôn bấm/nhìn thấy được.</summary>
@@ -286,13 +533,20 @@ namespace TaskbarMonster.View
 
         // ------------------------------------------------------------------ đổ đồ ăn
 
+        const float TroughHalfWidth = 7.5f; // máng cối xay rộng 15 pixel art
+
         void UpdatePouring(float dt, float s)
         {
-            bool overBowl = sack.Dragged && sack.Moved && !bowl.Dragged && !bowl.Falling && IsAboveBowl(s);
-            float targetAngle = overBowl ? (sack.Pos.x >= bowl.Pos.x ? PourTilt : -PourTilt) : 0f;
+            // Đích đổ: bát nếu túi ở trên bát, không thì máng cối xay
+            bool pouring = sack.Dragged && sack.Moved;
+            bool overBowl = pouring && Ready(bowl) && IsAbove(bowl.Pos.x, bowl.Pos.y, GameSim.BowlHalfWidth, s);
+            float troughX = mill.Pos.x + GameSim.MillTroughOffset * s;
+            bool overMill = pouring && !overBowl && Ready(mill) && IsAbove(troughX, mill.Pos.y, TroughHalfWidth, s);
+            float targetX = overBowl ? bowl.Pos.x : troughX;
+            float targetAngle = overBowl || overMill ? (sack.Pos.x >= targetX ? PourTilt : -PourTilt) : 0f;
             sack.Angle = Mathf.MoveTowards(sack.Angle, targetAngle, 300f * dt);
 
-            if (!overBowl || Mathf.Abs(sack.Angle) < PourTilt * 0.8f)
+            if (!(overBowl || overMill) || Mathf.Abs(sack.Angle) < PourTilt * 0.8f)
             {
                 pourTimer = 0f;
                 return;
@@ -301,30 +555,33 @@ namespace TaskbarMonster.View
             FramePacer.RequestActive();
             if ((pourTimer -= dt) > 0f) return;
             pourTimer = PourInterval;
-            if (!sim.AddFood(1)) return; // bát đầy: túi vẫn nghiêng nhưng không rơi hạt
+            // Đầy: túi vẫn nghiêng nhưng không rơi hạt
+            if (!sim.AddFood(1, overBowl ? FoodSource.Bowl : FoodSource.Mill)) return;
 
             // Miệng túi: đỉnh sprite sau khi xoay quanh chân túi
             float h = sack.Sr.sprite.rect.height * s;
             Vector3 mouth = sack.Sr.transform.position + Quaternion.Euler(0f, 0f, sack.Angle) * new Vector3(0f, h, 0f);
-            float stopY = bowl.Pos.y + 3f * s;
-            for (int i = 0; i < 3; i++) SpawnGrain(mouth + new Vector3((i - 1) * s, -i * s, 0f), stopY, s);
-            bowl.Squash = 0.08f;
+            float stopY = (overBowl ? bowl.Pos.y : mill.Pos.y) + 3f * s;
+            for (int i = 0; i < 3; i++) SpawnGrain(mouth + new Vector3((i - 1) * s, -i * s, 0f), stopY, targetX, s);
+            (overBowl ? bowl : mill).Squash = overBowl ? 0.08f : 0.04f;
         }
 
-        bool IsAboveBowl(float s)
+        static bool Ready(Item item) => item.Sr.enabled && !item.Dragged && !item.Falling;
+
+        bool IsAbove(float x, float y, float halfWidth, float s)
         {
-            float reach = (GameSim.BowlHalfWidth + GameSim.SackHalfWidth + 2f) * s;
-            return Mathf.Abs(sack.Pos.x - bowl.Pos.x) <= reach && sack.Pos.y >= bowl.Pos.y;
+            float reach = (halfWidth + GameSim.SackHalfWidth + 2f) * s;
+            return Mathf.Abs(sack.Pos.x - x) <= reach && sack.Pos.y >= y;
         }
 
-        void SpawnGrain(Vector3 at, float stopY, float s)
+        void SpawnGrain(Vector3 at, float stopY, float targetX, float s)
         {
             var sr = NewSprite("Grain", 5);
             sr.sprite = PixelSprites.White;
             sr.color = GrainColor;
             sr.transform.position = new Vector3(Mathf.Round(at.x), Mathf.Round(at.y), 0f);
             sr.transform.localScale = new Vector3(s, s, 1f);
-            grains.Add(new Grain { T = sr.transform, Vy = 0f, StopY = stopY });
+            grains.Add(new Grain { T = sr.transform, Vy = 0f, StopY = stopY, TargetX = targetX });
         }
 
         void UpdateGrains(float dt, float s)
@@ -336,8 +593,8 @@ namespace TaskbarMonster.View
                 gr.Vy -= g * dt;
                 var p = gr.T.position;
                 p.y += gr.Vy * dt;
-                // Hạt rơi chéo dần về phía bát
-                p.x = Mathf.MoveTowards(p.x, bowl.Pos.x, 60f * (s / 4f) * dt);
+                // Hạt rơi chéo dần về phía bát / máng
+                p.x = Mathf.MoveTowards(p.x, gr.TargetX, 60f * (s / 4f) * dt);
                 if (p.y <= gr.StopY)
                 {
                     Destroy(gr.T.gameObject);
@@ -458,7 +715,8 @@ namespace TaskbarMonster.View
 
         bool HitAny(Vector2 m)
         {
-            if (Contains(ball.Sr, m, 3f) || Contains(sack.Sr, m, 3f) || Contains(bowl.Sr, m, 3f) || Contains(bath.Sr, m, 3f)) return true;
+            foreach (var item in new[] { ball, pinwheel, sign, basket, sack, bowl, mill, bath, bed })
+                if (item.Sr.enabled && Contains(item.Sr, m, 3f)) return true;
             foreach (var sr in poops.Values) if (Contains(sr, m, 3f)) return true;
             return false;
         }

@@ -375,16 +375,17 @@ namespace TaskbarMonster.Core.Tests
             Run(sim, 10f);
             Assert.That(p.asleep, Is.True);
 
-            // Từ 10 lên 95 ở tốc độ hồi 20/giờ mất ~4,25 giờ
+            // Một giấc 8–15 phút, dậy là năng lượng đầy
             float sleptSeconds = 0f;
-            while (p.asleep && sleptSeconds < 6 * Hour)
+            while (p.asleep && sleptSeconds < Hour)
             {
-                sim.Tick(2f);
-                sleptSeconds += 2f;
+                sim.Tick(1f);
+                sleptSeconds += 1f;
             }
             Assert.That(p.asleep, Is.False);
-            Assert.That(p.energy, Is.GreaterThanOrEqualTo(Balance.WakeAtEnergy - 0.5f));
-            Assert.That(sleptSeconds / Hour, Is.EqualTo((Balance.WakeAtEnergy - 10f) / Balance.EnergyAsleepPerHour).Within(0.1f));
+            Assert.That(p.energy, Is.GreaterThanOrEqualTo(97f));
+            Assert.That(sleptSeconds, Is.GreaterThanOrEqualTo(Balance.SleepMinSeconds - 15f));
+            Assert.That(sleptSeconds, Is.LessThanOrEqualTo(Balance.SleepMaxSeconds + 2f));
         }
     }
 }
