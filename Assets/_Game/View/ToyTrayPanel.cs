@@ -26,11 +26,13 @@ namespace TaskbarMonster.View
             // Thú chỉ chơi với đồ đang ở ngoài sân; dòng trạng thái của mỗi thẻ đã nói điều đó.
             int cardTop = ContentTop - 1, cardBottom = ContentBottom + 1;
             int cardH = cardTop - cardBottom;
+            int shown = 0;
             for (int i = 0; i < Toys.Length; i++)
             {
                 var (kind, name) = Toys[i];
+                if (!sim.Owns(kind)) continue; // chỉ đồ chơi đã mua
                 bool stored = sim.IsStored(kind);
-                int x = 4 + i * (CardW + CardGap), y = cardBottom;
+                int x = 4 + shown++ * (CardW + CardGap), y = cardBottom;
                 int cx = x + CardW / 2;
                 canvas.Frame(x, y, CardW, cardH, UiCanvas.Field, UiCanvas.PanelEdge, 1);
 
@@ -48,6 +50,11 @@ namespace TaskbarMonster.View
 
                 if (canvas.Button(x + 6, y + 3, CardW - 12, 14, stored ? "Lấy ra sân" : "Cất vào khay"))
                     sim.SetToyStored(kind, !stored);
+            }
+            if (shown == 0)
+            {
+                canvas.Text("Chưa có đồ chơi nào.", 6, ContentTop - 20, UiCanvas.Ink);
+                canvas.Text("Mua ở Cửa hàng bằng xu.", 6, ContentTop - 32, UiCanvas.InkDim);
             }
         }
 

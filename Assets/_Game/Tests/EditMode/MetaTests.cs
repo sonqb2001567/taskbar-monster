@@ -41,10 +41,17 @@ namespace TaskbarMonster.Core.Tests
         }
 
         [Test]
-        public void NewGame_StartsWithOneRareFood()
+        public void NewGame_StartsWithCoins_AndOnlyTheBasics()
         {
             var data = GameSim.NewGame(new Random(1));
-            Assert.That(data.home.rareFood, Is.EqualTo(Balance.StarterRareFood));
+            var sim = new GameSim(data, seed: 1) { RoomWidth = 400f };
+            Assert.That(data.home.coins, Is.EqualTo(Balance.StarterCoins));
+            Assert.That(data.home.rareFood, Is.EqualTo(0));
+            Assert.That(data.home.owned.Count, Is.EqualTo(0));
+            foreach (var k in new[] { ToyKind.Ball, ToyKind.Pinwheel, ToyKind.Mill })
+                Assert.That(sim.IsStored(k), k.ToString() + " chưa mua thì không ở ngoài sân");
+            Assert.That(sim.Owns(HomeItem.Bowl) && sim.Owns(HomeItem.Bath) && sim.Owns(HomeItem.Sack) && sim.Owns(HomeItem.Sign));
+            Assert.That(sim.Owns(HomeItem.Bed) || sim.Owns(HomeItem.Basket), Is.False);
         }
 
         [Test]
@@ -101,14 +108,14 @@ namespace TaskbarMonster.Core.Tests
         }
 
         [Test]
-        public void CompletingQuest_GivesRareFoodAutomatically()
+        public void CompletingQuest_GivesCoinsAutomatically()
         {
             var sim = NewHome("friendly");
             var p = sim.Data.pets[0];
             var board = sim.EnsureTodayQuests();
             board.slots.Clear();
-            board.slots.Add(new QuestSlot { kind = "pet", target = 3, reward = 1 });
-            sim.Data.home.rareFood = 0;
+            board.slots.Add(new QuestSlot { kind = "pet", target = 3, reward = Balance.QuestCoins });
+            sim.Data.home.coins = 0;
 
             var events = new List<SimEvent>();
             for (int i = 0; i < 3; i++)
@@ -120,11 +127,11 @@ namespace TaskbarMonster.Core.Tests
             }
             Assert.That(board.slots[0].done);
             Assert.That(board.slots[0].progress, Is.EqualTo(3));
-            Assert.That(sim.Data.home.rareFood, Is.EqualTo(1));
+            Assert.That(sim.Data.home.coins, Is.EqualTo(Balance.QuestCoins));
             Assert.That(events.Count(e => e.Type == SimEventType.QuestCompleted), Is.EqualTo(1));
 
             sim.Pet(p); // làm thêm không thưởng thêm
-            Assert.That(sim.Data.home.rareFood, Is.EqualTo(1));
+            Assert.That(sim.Data.home.coins, Is.EqualTo(Balance.QuestCoins));
         }
 
         [Test]
@@ -146,14 +153,14 @@ namespace TaskbarMonster.Core.Tests
             var board = sim.EnsureTodayQuests();
             string day1 = board.day;
             board.slots[0].progress = 1;
-            int rare = sim.Data.home.rareFood;
+            int coins = sim.Data.home.coins;
 
             now = now.AddDays(2);
             var events = Run(sim, 10f);
             Assert.That(board.day, Is.Not.EqualTo(day1));
             Assert.That(board.slots.Count, Is.EqualTo(GameSim.QuestsPerDay));
             Assert.That(board.slots.All(q => q.progress == 0 && !q.done));
-            Assert.That(sim.Data.home.rareFood, Is.EqualTo(rare), "bỏ ngày không được bù thưởng");
+            Assert.That(sim.Data.home.coins, Is.EqualTo(coins), "bỏ ngày không được bù thưởng");
             Assert.That(events.Any(e => e.Type == SimEventType.NewQuests));
         }
 

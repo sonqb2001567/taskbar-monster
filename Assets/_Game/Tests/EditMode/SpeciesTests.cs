@@ -23,7 +23,9 @@ namespace TaskbarMonster.Core.Tests
                 p.hunger = 100f; p.hygiene = 100f; p.happiness = 50f; p.energy = 90f;
                 data.pets.Add(p);
             }
-            return new GameSim(data, seed: 42) { RoomWidth = 400f };
+            var sim = new GameSim(data, seed: 42) { RoomWidth = 400f };
+            sim.DebugOwnEverything(); // các test đồ chơi cần đủ đồ (nhà mới chỉ có bát, túi, bồn)
+            return sim;
         }
 
         static List<SimEvent> Run(GameSim sim, float seconds, float step = 0.25f)

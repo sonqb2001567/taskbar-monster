@@ -282,6 +282,16 @@ namespace TaskbarMonster.View
             return Get(key, GridRows(g));
         }
 
+        /// <summary>Đồng xu 5x5 (thưởng nhiệm vụ, giá trong Cửa hàng).</summary>
+        public static Sprite Coin => Get("coin", new[]
+        {
+            ".NNN.",
+            "NwyyN",
+            "NyLyN",
+            "NyyyN",
+            ".NNN.",
+        });
+
         /// <summary>
         /// Tấm bảng thu nhỏ dải. Bình thường: cọc gỗ + bảng có con mắt mở (bấm để ẩn).
         /// Thu nhỏ: bảng bé sát taskbar, mắt nhắm (bấm để hiện lại). alert: chấm đỏ "!" ở góc

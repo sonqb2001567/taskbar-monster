@@ -32,9 +32,13 @@ namespace TaskbarMonster.View
         public bool IsOpen => pet != null;
 
         /// <summary>Mép trên dải cần có (pixel màn hình) để khung mở ra không bị cắt.</summary>
-        public static int TopWhenOpen => BottomY + (H + 2) * PixelText.UiScale;
+        /// <remarks>Tính theo kiểu mở lên; mở xuống cần đúng chừng ấy chỗ bên dưới dải.</remarks>
+        public static int TopWhenOpen => WindowService.BaseHeight + 2 * PixelText.UiScale + (H + 2) * PixelText.UiScale;
 
-        static int BottomY => WindowService.BaseHeight + 2 * PixelText.UiScale;
+        // Bình thường khung nằm trên dải; taskbar ở đỉnh thì khung mở xuống dưới dải
+        static int BottomY => WindowService.OpensDown
+            ? -(H + 2) * PixelText.UiScale
+            : WindowService.BaseHeight + 2 * PixelText.UiScale;
 
         public static PetInfoPanel Create(Transform parent, GameSim sim)
         {

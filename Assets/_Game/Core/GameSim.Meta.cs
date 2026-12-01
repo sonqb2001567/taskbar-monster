@@ -10,14 +10,15 @@ namespace TaskbarMonster.Core
         public string Id;
         public string Text;      // "{0}" = số lần cần làm
         public int Target;
-        public int Reward = 1;
+        public int Reward = Balance.QuestCoins; // xu
         public bool NeedsTwoPets; // chỉ rút khi nhà có từ 2 con đã nở
+        public string NeedsItem;  // chỉ rút khi đã mua món này (ShopIds)
     }
 
     /// <summary>
     /// Phần "meta" (GDD mục 6): thức ăn hiếm, nhiệm vụ ngày, sổ tay.
-    ///   - Nhiệm vụ: mỗi ngày (giờ máy) 3 nhiệm vụ rút từ danh sách. Làm xong tự nhận thưởng vào giỏ
-    ///     thức ăn hiếm. Sang ngày mới thì thay bộ mới, nhiệm vụ dở bị bỏ, không dồn.
+    ///   - Nhiệm vụ: mỗi ngày (giờ máy) 3 nhiệm vụ rút từ danh sách. Làm xong tự nhận xu (tiêu ở
+    ///     Cửa hàng). Sang ngày mới thì thay bộ mới, nhiệm vụ dở bị bỏ, không dồn.
     ///   - Thức ăn hiếm: kéo từ giỏ thả vào thú. Ăn 3 giây, no và lớn nhanh hơn một bữa thường.
     ///   - Sổ tay: ô loài × giai đoạn mở dần khi có thú đạt tới; hồ sơ mọi con đã nở, giữ cả khi mất.
     /// </summary>
@@ -29,7 +30,7 @@ namespace TaskbarMonster.Core
             new QuestKind { Id = "clean", Text = "Dọn {0} bãi phân", Target = 3 },
             new QuestKind { Id = "food", Text = "Đổ {0} phần ăn vào bát", Target = 6 },
             new QuestKind { Id = "bath", Text = "Tắm cho thú {0} lần", Target = 2 },
-            new QuestKind { Id = "throw", Text = "Ném bóng {0} lần", Target = 3 },
+            new QuestKind { Id = "throw", Text = "Ném bóng {0} lần", Target = 3, NeedsItem = ShopIds.Ball },
             new QuestKind { Id = "friends", Text = "Thú chơi với bạn {0} lần", Target = 3, NeedsTwoPets = true },
             new QuestKind { Id = "playtime", Text = "Mở game {0} phút", Target = 30 },
         };
@@ -89,7 +90,8 @@ namespace TaskbarMonster.Core
             int hatched = 0;
             foreach (var p in Data.pets) if (Social(p)) hatched++;
             var pool = new List<QuestKind>();
-            foreach (var k in QuestKinds) if (!k.NeedsTwoPets || hatched >= 2) pool.Add(k);
+            foreach (var k in QuestKinds)
+                if ((!k.NeedsTwoPets || hatched >= 2) && (k.NeedsItem == null || Owns(k.NeedsItem))) pool.Add(k);
             for (int i = 0; i < QuestsPerDay && pool.Count > 0; i++)
             {
                 int pick = rng.Next(pool.Count);
@@ -111,8 +113,9 @@ namespace TaskbarMonster.Core
                 q.progress = Math.Min(q.target, q.progress + amount);
                 if (q.progress < q.target) continue;
                 q.done = true;
-                Data.home.rareFood += q.reward; // tự nhận thưởng: không có gì để "quên nhận"
+                Data.home.coins += q.reward; // tự nhận thưởng: không có gì để "quên nhận"
                 Events.Add(new SimEvent(SimEventType.QuestCompleted, null));
+                Events.Add(new SimEvent(SimEventType.CoinsEarned, null, q.reward.ToString()));
             }
         }
 

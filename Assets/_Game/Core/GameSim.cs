@@ -25,17 +25,19 @@ namespace TaskbarMonster.Core
         Angry, Delighted, PlayedTogether, Growled, BallKicked,
         Teased, Sulked,
         QuestCompleted, NewQuests, CatalogUnlocked,
-        PinwheelSpun, ToyGivenUp, MillSpun
+        PinwheelSpun, ToyGivenUp, MillSpun, ItemBought, CoinsEarned
     }
 
     public readonly struct SimEvent
     {
         public readonly SimEventType Type;
         public readonly PetData Pet; // null với sự kiện của căn nhà
-        public SimEvent(SimEventType type, PetData pet)
+        public readonly string Tag;  // thông tin thêm, ví dụ món vừa mua (ItemBought)
+        public SimEvent(SimEventType type, PetData pet, string tag = null)
         {
             Type = type;
             Pet = pet;
+            Tag = tag;
         }
         public override string ToString() => $"{Type}{(Pet != null ? " " + Pet.name : "")}";
     }
@@ -118,7 +120,10 @@ namespace TaskbarMonster.Core
         {
             var data = new SaveData();
             data.home.bowlFood = Balance.BowlCapacity;
-            data.home.rareFood = Balance.StarterRareFood;
+            // Nhà mới chỉ có bát, túi đồ ăn, bồn tắm (và tấm bảng ẩn). Đồ khác mua bằng xu ở Cửa hàng:
+            // đồ chơi chưa mua coi như đang cất trong khay nên thú không thấy, không chơi.
+            data.home.coins = Balance.StarterCoins;
+            data.home.ballStored = data.home.pinwheelStored = data.home.millStored = true;
             data.pets.Add(NewEgg(rng, 90f));
             return data;
         }

@@ -78,7 +78,8 @@ namespace TaskbarMonster.Platform
                 // Quy đổi pixel cửa sổ -> pixel Unity (khác nhau nếu Windows đang scale DPI)
                 float sx = Screen.width / (float)rc.Width;
                 float sy = Screen.height / (float)rc.Height;
-                pos = new Vector2(p.X * sx, (rc.Height - p.Y) * sy);
+                // WorldBottom: bảng mở xuống thì dải ở mép trên cửa sổ, world dời theo camera
+                pos = new Vector2(p.X * sx, (rc.Height - p.Y) * sy + WindowService.WorldBottom);
             }
             return Win32.IsKeyDown(Win32.VK_LBUTTON);
         }
@@ -100,7 +101,7 @@ namespace TaskbarMonster.Platform
         void OnGUI()
         {
             var e = Event.current;
-            editorPos = new Vector2(e.mousePosition.x, Screen.height - e.mousePosition.y);
+            editorPos = new Vector2(e.mousePosition.x, Screen.height - e.mousePosition.y + WindowService.WorldBottom);
             if (e.button == 1)
             {
                 if (e.type == EventType.MouseDown) editorRightHeld = true;

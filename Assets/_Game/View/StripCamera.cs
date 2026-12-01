@@ -47,7 +47,8 @@ namespace TaskbarMonster.View
         void LateUpdate()
         {
             cam.orthographicSize = Screen.height * 0.5f;
-            transform.position = new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, -10f);
+            // Bảng mở xuống (taskbar ở đỉnh): dải ở mép trên cửa sổ, nên dời camera xuống WorldBottom
+            transform.position = new Vector3(Screen.width * 0.5f, WindowService.WorldBottom + Screen.height * 0.5f, -10f);
         }
     }
 }

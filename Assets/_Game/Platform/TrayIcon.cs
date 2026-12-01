@@ -27,9 +27,15 @@ namespace TaskbarMonster.Platform
         public static volatile int DebugSpeed = 1;
         /// <summary>Chế độ tập trung đang bật (để đánh dấu tích trong menu).</summary>
         public static volatile bool FocusMode;
+        /// <summary>
+        /// Windows báo vùng làm việc / độ phân giải / taskbar thay đổi (WM_SETTINGCHANGE, WM_DISPLAYCHANGE,
+        /// Explorer khởi động lại). Thread tray bật, WindowService đọc rồi tắt và đặt lại dải ngay.
+        /// </summary>
+        public static volatile bool LayoutChanged;
 
         const string ClassName = "TaskbarMonsterTrayWnd";
         const uint WM_NULL = 0x0000, WM_DESTROY = 0x0002, WM_CLOSE = 0x0010;
+        const uint WM_SETTINGCHANGE = 0x001A, WM_DISPLAYCHANGE = 0x007E;
         const uint WM_LBUTTONUP = 0x0202, WM_RBUTTONUP = 0x0205;
         const uint WM_APP_TRAY = 0x8001; // WM_APP + 1: message icon khay gửi về
         const uint NIM_ADD = 0, NIM_DELETE = 2;
@@ -39,7 +45,7 @@ namespace TaskbarMonster.Platform
         const int IDYES = 6;
         const uint TPM_RIGHTBUTTON = 0x2, TPM_BOTTOMALIGN = 0x20, TPM_NONOTIFY = 0x80, TPM_RETURNCMD = 0x100;
         const uint ID_TOGGLE = 1, ID_QUIT = 2, ID_EGG_SHOP = 3, ID_QUESTS = 4, ID_CATALOG = 5, ID_SETTINGS = 6, ID_FOCUS = 7, ID_GUIDE = 8, ID_TOYS = 9;
-        const uint ID_ADD_RARE = 16, ID_REROLL = 17;
+        const uint ID_ADD_RARE = 16, ID_REROLL = 17, ID_SHOP = 18, ID_ADD_COINS = 19;
         const uint ID_RESET = 10, ID_SKIP_HOUR = 11, ID_HUNGRY = 12, ID_SPEED1 = 13, ID_SPEED60 = 14, ID_SPEED600 = 15;
         static readonly IntPtr IDI_APPLICATION = new IntPtr(32512);
 
@@ -133,9 +139,12 @@ namespace TaskbarMonster.Platform
             }
             if (taskbarCreatedMsg != 0 && msg == taskbarCreatedMsg)
             {
-                AddIcon();
+                AddIcon();            // Explorer khởi động lại: gắn lại icon khay
+                LayoutChanged = true; // taskbar mới có thể nằm chỗ khác
                 return IntPtr.Zero;
             }
+            if (msg == WM_SETTINGCHANGE || msg == WM_DISPLAYCHANGE)
+                LayoutChanged = true; // vẫn để DefWindowProc xử lý tiếp
             if (msg == WM_CLOSE)
             {
                 RemoveIcon();
@@ -156,6 +165,7 @@ namespace TaskbarMonster.Platform
             AppendMenu(menu, MF_STRING, new UIntPtr(ID_QUESTS), "Nhiệm vụ ngày");
             AppendMenu(menu, MF_STRING, new UIntPtr(ID_CATALOG), "Sổ tay");
             AppendMenu(menu, MF_STRING, new UIntPtr(ID_EGG_SHOP), "Quầy trứng");
+            AppendMenu(menu, MF_STRING, new UIntPtr(ID_SHOP), "Cửa hàng");
             AppendMenu(menu, MF_STRING, new UIntPtr(ID_TOYS), "Khay đồ chơi");
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenu(menu, MF_STRING | (FocusMode ? MF_CHECKED : 0u), new UIntPtr(ID_FOCUS), "Chế độ tập trung");
@@ -168,6 +178,7 @@ namespace TaskbarMonster.Platform
             AppendMenu(debug, MF_STRING, new UIntPtr(ID_SKIP_HOUR), "Tua 1 giờ chơi");
             AppendMenu(debug, MF_STRING, new UIntPtr(ID_HUNGRY), "Làm thú đói ngay");
             AppendMenu(debug, MF_STRING, new UIntPtr(ID_ADD_RARE), "Thêm 3 thức ăn hiếm");
+            AppendMenu(debug, MF_STRING, new UIntPtr(ID_ADD_COINS), "Thêm 100 xu");
             AppendMenu(debug, MF_STRING, new UIntPtr(ID_REROLL), "Đổi bộ nhiệm vụ hôm nay");
             AppendMenu(debug, MF_SEPARATOR, UIntPtr.Zero, null);
             int speed = DebugSpeed;
@@ -197,8 +208,10 @@ namespace TaskbarMonster.Platform
                 case ID_SETTINGS: Commands.Enqueue(TrayCommand.OpenSettings); break;
                 case ID_GUIDE: Commands.Enqueue(TrayCommand.OpenGuide); break;
                 case ID_TOYS: Commands.Enqueue(TrayCommand.OpenToyTray); break;
+                case ID_SHOP: Commands.Enqueue(TrayCommand.OpenShop); break;
                 case ID_FOCUS: Commands.Enqueue(TrayCommand.ToggleFocus); break;
                 case ID_ADD_RARE: Commands.Enqueue(TrayCommand.DebugAddRareFood); break;
+                case ID_ADD_COINS: Commands.Enqueue(TrayCommand.DebugAddCoins); break;
                 case ID_REROLL: Commands.Enqueue(TrayCommand.DebugRerollQuests); break;
                 case ID_RESET:
                     if (MessageBox(hWnd, "Xoá thú hiện tại và bắt đầu lại từ một quả trứng?",

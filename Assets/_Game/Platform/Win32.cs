@@ -41,6 +41,9 @@ namespace TaskbarMonster.Platform
         public const int VK_MENU = 0x12; // phím Alt
 
         public const uint ABM_GETTASKBARPOS = 0x00000005;
+        public const uint ABM_GETSTATE = 0x00000004;
+        public const int ABS_AUTOHIDE = 0x1;
+        public const uint MONITORINFOF_PRIMARY = 0x1;
         public const uint ABE_LEFT = 0, ABE_TOP = 1, ABE_RIGHT = 2, ABE_BOTTOM = 3;
 
         public const int QUNS_BUSY = 2;
@@ -73,7 +76,24 @@ namespace TaskbarMonster.Platform
             public IntPtr lParam;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MONITORINFO
+        {
+            public uint cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdc, ref RECT rect, IntPtr data);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")]
+        public static extern IntPtr FindWindow(string className, string windowName);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowExW")]
+        public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string className, string windowName);
+        [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc callback, IntPtr data);
+        [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO info);
 
         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);

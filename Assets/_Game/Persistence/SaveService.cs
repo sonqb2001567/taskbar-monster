@@ -115,6 +115,7 @@ namespace TaskbarMonster.Persistence
             if (data.home.millX <= 0f) data.home.millX = HomeData.DefaultMillX;
             if (data.home.signX <= 0f) data.home.signX = HomeData.DefaultSignX;
             if (data.version < 2) data.home.rareFood = Math.Max(data.home.rareFood, Balance.StarterRareFood);
+            GameSim.MigrateToShop(data); // v3: xu + cửa hàng; save cũ giữ mọi đồ đã có
             data.quests ??= new QuestBoard();
             data.quests.slots ??= new System.Collections.Generic.List<QuestSlot>();
             data.catalog ??= new CatalogData();

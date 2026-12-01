@@ -113,7 +113,9 @@ namespace TaskbarMonster.Core
         public float signX = DefaultSignX;   // tấm bảng thu nhỏ dải (bấm để ẩn / hiện thú)
         public int millFood;                 // số phần trong máng cối xay (sức chứa như bát)
         public bool millStored;
-        public int rareFood;                 // số quả trong giỏ thức ăn hiếm (thưởng nhiệm vụ)
+        public int rareFood;                 // số quả trong giỏ thức ăn hiếm (mua ở Cửa hàng)
+        public int coins;                    // xu: thưởng nhiệm vụ ngày, tiêu ở Cửa hàng
+        public List<string> owned = new List<string>(); // đồ đã mua: ball, pinwheel, mill, bed, basket
         public int bowlFood;
         public int bowlCapacity = Balance.BowlCapacity;
         public List<PoopData> poops = new List<PoopData>();
@@ -178,12 +180,14 @@ namespace TaskbarMonster.Core
         public float volume = 0.8f;          // 0..1
         public bool seenGuide;               // đã tự mở bảng Hướng dẫn lần đầu
         public bool minimized;               // đang thu dải về tấm bảng nhỏ
+        public int stripPlacement;           // 0 tự động theo taskbar, 1 đáy, 2 đỉnh vùng làm việc
+        public int monitor = -1;             // màn hình đặt dải: -1 tự động (màn hình có taskbar chính)
     }
 
     [Serializable]
     public class SaveData
     {
-        public const int CurrentVersion = 2; // 2: thức ăn hiếm, nhiệm vụ, sổ tay, cài đặt
+        public const int CurrentVersion = 3; // 2: thức ăn hiếm, nhiệm vụ, sổ tay, cài đặt; 3: xu, cửa hàng
 
         public int version = CurrentVersion;
         public double playSeconds;

@@ -7,6 +7,9 @@ using UnityEngine;
 
 namespace TaskbarMonster.Platform
 {
+    /// <summary>Người chơi chọn chỗ đặt dải (Cài đặt). Tự động = bám theo taskbar.</summary>
+    public enum StripPlacement { Auto = 0, Bottom = 1, Top = 2 }
+
     /// <summary>
     /// Biến cửa sổ Unity thành một dải trong suốt, luôn trên cùng, nằm sát taskbar.
     /// Chỗ có thú thì nhận chuột; chỗ trống thì click xuyên xuống desktop / app phía sau.
@@ -49,6 +52,32 @@ namespace TaskbarMonster.Platform
         public static int RequestedHeight { get; set; }
 
         static WindowService instance;
+
+        /// <summary>
+        /// Dải nằm ở mép TRÊN cửa sổ và các bảng mở xuống dưới (taskbar ở đỉnh màn hình). Toạ độ
+        /// world không đổi (dải vẫn ở y 0..BaseHeight); camera và chuột dịch theo WorldBottom.
+        /// </summary>
+        public static bool OpensDown { get; private set; }
+
+        /// <summary>Toạ độ world của mép dưới cửa sổ: 0 khi bảng mở lên, âm khi bảng mở xuống.</summary>
+        public static float WorldBottom => OpensDown ? BaseHeight - Screen.height : 0f;
+
+        /// <summary>Số màn hình (để Cài đặt hiện lựa chọn màn hình).</summary>
+        public static int MonitorCount { get; private set; } = 1;
+
+        static StripPlacement placement;
+        static int monitorIndex = -1;
+
+        /// <summary>Đổi chỗ đặt dải / màn hình (từ Cài đặt). Áp dụng ngay ở lần kiểm tra kế tiếp.</summary>
+        public static void SetPlacement(StripPlacement where, int monitor)
+        {
+            if (where == placement && monitor == monitorIndex) return;
+            placement = where;
+            monitorIndex = monitor;
+            relayoutRequested = true;
+        }
+
+        static bool relayoutRequested;
 
         /// <summary>Báo cho menu icon khay biết Chế độ tập trung đang bật (để hiện dấu tích).</summary>
         public static void SetFocusModeMark(bool on)
@@ -93,6 +122,10 @@ namespace TaskbarMonster.Platform
         int guardLogs;
         bool prevQ, prevD;
         float nextCheck;
+        float nextAutoHideCheck;
+        bool autoHide;         // taskbar tự ẩn: kiểm tra 10 lần/giây để trượt theo
+        string lastReason;
+        const float AutoHideCheckInterval = 0.1f;
 
         IEnumerator Start()
         {
@@ -105,17 +138,48 @@ namespace TaskbarMonster.Platform
             }
             Debug.Log($"[Window] hwnd=0x{Hwnd.ToInt64():X}, Screen.dpi={Screen.dpi}");
             TrayIcon.Start("Taskbar Monster");
-            yield return ApplyStrip(force: true);
+            yield return ApplyStrip(ComputeLayout());
         }
 
-        IEnumerator ApplyStrip(bool force)
+        int WantedHeight => Mathf.Max(stripHeight > 0 ? stripHeight : BaseHeight, RequestedHeight);
+
+        StripLayout ComputeLayout()
         {
-            int height = Mathf.Max(stripHeight > 0 ? stripHeight : BaseHeight, RequestedHeight);
-            var strip = TaskbarLocator.GetStripRect(height, out string reason);
-            if (!force && strip.Equals(currentStrip)) yield break;
+            var lay = TaskbarLocator.Compute(WantedHeight, placement, monitorIndex);
+            MonitorCount = Mathf.Max(1, TaskbarLocator.MonitorCount);
+            autoHide = lay.AutoHide;
+            return lay;
+        }
+
+        /// <summary>
+        /// Kiểm tra lại chỗ đặt dải. Chỉ dời chỗ (cùng kích thước) thì gọi SetWindowPos ngay — đủ
+        /// nhanh để trượt theo taskbar tự ẩn; đổi kích thước thì chạy lại cả quy trình ApplyStrip.
+        /// </summary>
+        void CheckLayout()
+        {
+            var lay = ComputeLayout();
+            if (lay.Window.Equals(currentStrip) && lay.OpensDown == OpensDown) return;
+            if (firstApplyDone && lay.Window.Width == currentStrip.Width && lay.Window.Height == currentStrip.Height)
+            {
+                currentStrip = lay.Window;
+                OpensDown = lay.OpensDown;
+                Win32.SetWindowPos(Hwnd, Win32.HWND_TOPMOST, currentStrip.Left, currentStrip.Top,
+                    currentStrip.Width, currentStrip.Height, Win32.SWP_NOACTIVATE);
+                if (lay.Reason != lastReason && !lay.AutoHide) Debug.Log($"[Window] Dời dải {currentStrip} ({lay.Reason})");
+                lastReason = lay.Reason;
+                return;
+            }
+            StartCoroutine(ApplyStrip(lay));
+        }
+
+        IEnumerator ApplyStrip(StripLayout lay)
+        {
+            var strip = lay.Window;
             busyApplying = true;
             currentStrip = strip;
-            Debug.Log($"[Window] Dải {strip} ({reason})");
+            OpensDown = lay.OpensDown;
+            lastReason = lay.Reason;
+            Debug.Log($"[Window] Dải {strip} ({lay.Reason})");
 
             // 1. Lần đầu: để Unity tự đổi kích thước backbuffer (hàm này có thể đặt lại viền cửa sổ).
             //    Các lần sau KHÔNG gọi nữa: Unity áp dụng SetResolution trễ vài frame và giữ nguyên
@@ -193,11 +257,13 @@ namespace TaskbarMonster.Platform
             bool solid = DebugSolid || keyboardFocus || HitRegistry.IsCaptured || HitRegistry.HitAny(InputBridge.Position);
             SetClickThrough(!solid);
 
-            // Giao diện cần dải cao hơn / thấp lại: đặt lại ngay, không chờ lần kiểm tra định kỳ
-            int wanted = Mathf.Max(stripHeight > 0 ? stripHeight : BaseHeight, RequestedHeight);
-            if (visible && wanted != currentStrip.Height)
+            // Giao diện cần dải cao hơn / thấp lại, người chơi đổi chỗ đặt, hoặc Windows báo vùng làm việc /
+            // màn hình / taskbar thay đổi: đặt lại ngay, không chờ lần kiểm tra định kỳ
+            if (visible && (WantedHeight != currentStrip.Height || relayoutRequested || TrayIcon.LayoutChanged))
             {
-                StartCoroutine(ApplyStrip(force: false));
+                relayoutRequested = false;
+                TrayIcon.LayoutChanged = false;
+                CheckLayout();
                 return;
             }
 
@@ -213,7 +279,12 @@ namespace TaskbarMonster.Platform
             {
                 nextCheck = Time.unscaledTime + recheckInterval;
                 UpdateFullscreenHide();
-                if (visible) StartCoroutine(ApplyStrip(force: false));
+                if (visible) CheckLayout();
+            }
+            else if (visible && autoHide && Time.unscaledTime >= nextAutoHideCheck)
+            {
+                nextAutoHideCheck = Time.unscaledTime + AutoHideCheckInterval;
+                CheckLayout(); // taskbar tự ẩn đang trượt: dải trượt theo
             }
         }
 

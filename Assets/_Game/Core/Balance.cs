@@ -58,7 +58,9 @@ namespace TaskbarMonster.Core
         public const float RareHunger = 30f;
         public const float RareNutrition = 25f;   // bữa thường: 11
         public const float RareHappiness = 10f;
-        public const int StarterRareFood = 1;     // tặng sẵn một quả để người chơi thử
+        public const int StarterRareFood = 1;     // save v1 cũ được tặng một quả (game mới thì không)
+        public const int StarterCoins = 30;       // game mới: đủ mua ngay một món rẻ
+        public const int QuestCoins = 10;         // thưởng mỗi nhiệm vụ ngày
 
         // Ổ ngủ: 2 chỗ; ngủ trong ổ giấc ngắn hơn (×0,75) và dậy vui hơn
         public const int BedSlots = 2;

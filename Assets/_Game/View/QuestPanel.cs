@@ -6,8 +6,8 @@ namespace TaskbarMonster.View
 {
     /// <summary>
     /// Nhiệm vụ ngày: 3 dòng, mỗi dòng có mô tả, thanh tiến độ, phần thưởng. Làm xong là tự nhận
-    /// thưởng vào giỏ thức ăn hiếm (không có nút "nhận" để khỏi lỡ). Dưới cùng: còn bao lâu tới
-    /// bộ mới và số quả đang có trong giỏ.
+    /// xu (không có nút "nhận" để khỏi lỡ); xu tiêu ở Cửa hàng. Dưới cùng: còn bao lâu tới bộ mới
+    /// và số xu đang có.
     /// </summary>
     public class QuestPanel : TrayPanel
     {
@@ -37,22 +37,22 @@ namespace TaskbarMonster.View
                 else
                 {
                     canvas.Text($"{q.progress}/{q.target}", 144, y + 4, UiCanvas.InkDim, 3);
-                    canvas.DrawSprite(PixelSprites.Berry, W - 30, y + 6, 2, 3);
-                    canvas.Text($"+{q.reward}", W - 22, y + 9, UiCanvas.Ink, 3);
+                    canvas.DrawSprite(PixelSprites.Coin, W - 34, y + 6, 2, 3);
+                    canvas.Text($"+{q.reward}", W - 26, y + 9, UiCanvas.Ink, 3);
                 }
             }
 
-            // Thời gian tới bộ mới và số quả trong giỏ
+            // Thời gian tới bộ mới và số xu đang có
             var now = sim.Clock();
             var left = now.Date.AddDays(1) - now;
             string reset = left.TotalHours >= 1
                 ? $"Bộ mới sau {(int)left.TotalHours} giờ {left.Minutes} phút"
                 : $"Bộ mới sau {Math.Max(1, left.Minutes)} phút";
             canvas.Text(reset, 6, ContentBottom + 1, UiCanvas.InkDim);
-            string basket = $"Giỏ: {sim.Data.home.rareFood}";
-            int bw = PixelText.Measure(basket);
-            canvas.Text(basket, W - 6 - bw, ContentBottom + 1, UiCanvas.Ink);
-            canvas.DrawSprite(PixelSprites.Berry, W - 12 - bw, ContentBottom, 1, 3);
+            string coins = $"Xu: {sim.Data.home.coins}";
+            int bw = PixelText.Measure(coins);
+            canvas.Text(coins, W - 6 - bw, ContentBottom + 1, UiCanvas.Ink);
+            canvas.DrawSprite(PixelSprites.Coin, W - 12 - bw, ContentBottom + 1, 1, 3);
         }
     }
 }

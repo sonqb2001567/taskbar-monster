@@ -33,8 +33,12 @@ namespace TaskbarMonster.View
         public TrayPanel Prev, Next;
 
         /// <summary>Mép trên cửa sổ cần có (pixel màn hình) để khung không bị cắt.</summary>
-        public static int TopWhenOpen => BottomY + (H + 2) * PixelText.UiScale;
-        protected static int BottomY => WindowService.BaseHeight + 2 * PixelText.UiScale;
+        /// <remarks>Tính theo kiểu mở lên; mở xuống cần đúng chừng ấy chỗ bên dưới dải.</remarks>
+        public static int TopWhenOpen => WindowService.BaseHeight + 2 * PixelText.UiScale + (H + 2) * PixelText.UiScale;
+        // Bình thường bảng nằm trên dải; taskbar ở đỉnh thì bảng mở xuống dưới dải
+        protected static int BottomY => WindowService.OpensDown
+            ? -(H + 2) * PixelText.UiScale
+            : WindowService.BaseHeight + 2 * PixelText.UiScale;
 
         public static T Create<T>(Transform parent, GameSim sim, int sortingOrder) where T : TrayPanel
         {

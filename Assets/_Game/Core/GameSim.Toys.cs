@@ -80,6 +80,7 @@ namespace TaskbarMonster.Core
         /// <summary>Cất đồ chơi vào khay (hoặc lấy ra sân). Thú đang tìm món đó thì thôi.</summary>
         public void SetToyStored(ToyKind k, bool stored)
         {
+            if (!stored && !Owns(k)) return; // chưa mua thì không lấy ra sân được
             if (k == ToyKind.Ball)
             {
                 Data.home.ballStored = stored;
@@ -251,7 +252,7 @@ namespace TaskbarMonster.Core
 
         int FreeBedSlot(PetData self)
         {
-            if (BedHeld) return -1;
+            if (BedHeld || !Owns(ShopIds.Bed)) return -1; // chưa mua ổ: ngủ tại chỗ
             bool left = false, right = false;
             foreach (var q in Data.pets)
             {

@@ -5,8 +5,8 @@ using UnityEngine;
 namespace TaskbarMonster.View
 {
     /// <summary>
-    /// Cài đặt: công tắc Chế độ tập trung và âm lượng. Đổi gì thì báo GameController (Changed)
-    /// để áp dụng và lưu ngay.
+    /// Cài đặt: Chế độ tập trung, âm lượng, chỗ đặt dải (tự động theo taskbar / đáy / đỉnh) và màn hình
+    /// (khi có nhiều màn hình). Đổi gì thì báo GameController (Changed) để áp dụng và lưu ngay.
     /// </summary>
     public class SettingsPanel : TrayPanel
     {
@@ -38,10 +38,9 @@ namespace TaskbarMonster.View
                 st.focusMode = focus;
                 Changed?.Invoke(true);
             }
-            canvas.Text("Ẩn bong bóng không gấp, tắt tiếng.", 21, ContentTop - 28, UiCanvas.InkDim);
-            canvas.Text("Cảnh báo sức khỏe vẫn hiện.", 21, ContentTop - 40, UiCanvas.InkDim);
+            canvas.Text("Ẩn bong bóng không gấp, tắt tiếng; cảnh báo vẫn có.", 21, ContentTop - 28, UiCanvas.InkDim);
 
-            int vy = ContentTop - 62;
+            int vy = ContentTop - 44;
             canvas.Text("Âm lượng", 6, vy, UiCanvas.Ink);
             bool wasDragging = dragging;
             float v = canvas.Slider(56, vy - 1, 110, st.volume, ref dragging);
@@ -52,7 +51,40 @@ namespace TaskbarMonster.View
             }
             if (wasDragging && !dragging) Changed?.Invoke(true);
             canvas.Text($"{Mathf.RoundToInt(st.volume * 100f)}%", 172, vy, UiCanvas.Ink);
-            canvas.Text("(âm thanh có ở bản sau)", 56, vy - 12, UiCanvas.InkDim);
+
+            // Chỗ đặt dải: tự động bám taskbar, hoặc ép đáy / đỉnh khi máy đoán sai
+            int py = ContentTop - 64;
+            canvas.Text("Vị trí dải", 6, py + 3, UiCanvas.Ink);
+            string[] places = { "Tự động", "Đáy", "Đỉnh" };
+            int[] widths = { 44, 30, 30 };
+            int px = 56;
+            for (int i = 0; i < places.Length; i++)
+            {
+                if (canvas.Tab(px, py, widths[i], 13, places[i], st.stripPlacement == i))
+                {
+                    st.stripPlacement = i;
+                    Changed?.Invoke(true);
+                }
+                px += widths[i] + 3;
+            }
+
+            // Màn hình: chỉ hiện khi có nhiều hơn một
+            int monitors = Platform.WindowService.MonitorCount;
+            int my = ContentTop - 81;
+            if (monitors > 1)
+            {
+                canvas.Text("Màn hình", 6, my + 3, UiCanvas.Ink);
+                int mx = 56;
+                if (canvas.Tab(mx, my, 44, 13, "Tự động", st.monitor < 0)) { st.monitor = -1; Changed?.Invoke(true); }
+                mx += 47;
+                for (int i = 0; i < Mathf.Min(monitors, 4); i++)
+                {
+                    if (canvas.Tab(mx, my, 16, 13, (i + 1).ToString(), st.monitor == i)) { st.monitor = i; Changed?.Invoke(true); }
+                    mx += 19;
+                }
+            }
+            else
+                canvas.Text("Tự động bám theo taskbar, kể cả khi taskbar tự ẩn.", 6, my + 3, UiCanvas.InkDim);
         }
     }
 }

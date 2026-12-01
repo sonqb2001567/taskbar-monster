@@ -41,6 +41,7 @@ namespace TaskbarMonster
         SettingsPanel settings;
         GuidePanel guide;
         ToyTrayPanel toyTray;
+        ShopPanel shop;
         SpriteRenderer speedIcon;
         readonly Dictionary<string, PetView> petViews = new Dictionary<string, PetView>();
         readonly List<string> staleViews = new List<string>();
@@ -90,8 +91,10 @@ namespace TaskbarMonster
             settings.Changed += OnSettingsChanged;
             guide = TrayPanel.Create<GuidePanel>(transform, Sim, 50);
             toyTray = TrayPanel.Create<ToyTrayPanel>(transform, Sim, 50);
-            // Vòng chuyển bảng: Hướng dẫn ⇄ Cài đặt ⇄ Quầy trứng ⇄ Khay đồ chơi ⇄ Nhiệm vụ ⇄ Sổ tay ⇄ (Hướng dẫn)
-            TrayPanel[] ring = { guide, settings, eggShop, toyTray, quests, catalog };
+            shop = TrayPanel.Create<ShopPanel>(transform, Sim, 50);
+            shop.BuyRequested += Buy;
+            // Vòng chuyển bảng: Hướng dẫn ⇄ Cài đặt ⇄ Quầy trứng ⇄ Cửa hàng ⇄ Khay đồ chơi ⇄ Nhiệm vụ ⇄ Sổ tay ⇄ (Hướng dẫn)
+            TrayPanel[] ring = { guide, settings, eggShop, shop, toyTray, quests, catalog };
             for (int i = 0; i < ring.Length; i++)
             {
                 ring[i].Next = ring[(i + 1) % ring.Length];
@@ -161,13 +164,15 @@ namespace TaskbarMonster
             if (settings.IsOpen) settings.Close();
             if (guide.IsOpen) guide.Close();
             if (toyTray.IsOpen) toyTray.Close();
+            if (shop.IsOpen) shop.Close();
         }
 
         void OnTrayCommand(TrayCommand cmd)
         {
             // Mở một bảng từ menu khay khi dải đang thu nhỏ: mở lại dải trước, kẻo bảng không thấy được
             bool opensPanel = cmd == TrayCommand.OpenEggShop || cmd == TrayCommand.OpenQuests || cmd == TrayCommand.OpenCatalog
-                || cmd == TrayCommand.OpenSettings || cmd == TrayCommand.OpenGuide || cmd == TrayCommand.OpenToyTray;
+                || cmd == TrayCommand.OpenSettings || cmd == TrayCommand.OpenGuide || cmd == TrayCommand.OpenToyTray
+                || cmd == TrayCommand.OpenShop;
             if (minimized && opensPanel) SetMinimized(false);
             switch (cmd)
             {
@@ -177,6 +182,7 @@ namespace TaskbarMonster
                 case TrayCommand.OpenSettings: CloseAllPanels(); settings.Open(); return;
                 case TrayCommand.OpenGuide: CloseAllPanels(); guide.Open(); return;
                 case TrayCommand.OpenToyTray: CloseAllPanels(); toyTray.Open(); return;
+                case TrayCommand.OpenShop: CloseAllPanels(); shop.Open(); return;
                 case TrayCommand.ToggleFocus:
                     Sim.Data.settings.focusMode = !Sim.Data.settings.focusMode;
                     OnSettingsChanged(true);
@@ -201,10 +207,20 @@ namespace TaskbarMonster
             // Tập trung không tắt hẳn loa: tiếng cảnh báo sức khỏe vẫn kêu (SoundFx tự lọc)
             AudioListener.volume = Mathf.Clamp01(st.volume);
             SoundFx.FocusMode = st.focusMode;
+            WindowService.SetPlacement((StripPlacement)Mathf.Clamp(st.stripPlacement, 0, 2), st.monitor);
         }
 
         [ContextMenu("Mở quầy trứng")]
         void OpenEggShopFromEditor() => OnTrayCommand(TrayCommand.OpenEggShop);
+
+        /// <summary>Mua ở Cửa hàng: đồ mới đặt ở chỗ thoáng nhất rồi rơi từ trên xuống.</summary>
+        void Buy(string id)
+        {
+            if (!Sim.Buy(id, FindFreeSpot())) return;
+            DispatchEvents(); // cho đồ rơi xuống ngay
+            SaveNow();
+            Debug.Log($"[Game] Mua {id}, còn {Sim.Data.home.coins} xu");
+        }
 
         /// <summary>Lấy trứng từ quầy: đặt ở chỗ thoáng nhất và cho rơi từ trên xuống.</summary>
         void TakeEgg(string speciesId)
@@ -280,6 +296,7 @@ namespace TaskbarMonster
                 case SimEventType.PinwheelSpun:
                 case SimEventType.MillSpun: SoundFx.Play(Sfx.Spin); break;
                 case SimEventType.QuestCompleted: SoundFx.Play(Sfx.Quest); break;
+                case SimEventType.ItemBought: SoundFx.Play(Sfx.Clean); break;
                 case SimEventType.Sulked: SoundFx.Play(Sfx.Hmph, 0.7f); break;
             }
         }
@@ -323,6 +340,7 @@ namespace TaskbarMonster
                 hatchedWhileMinimized = true;
             if (e.Type == SimEventType.QuestCompleted)
                 Debug.Log($"[Game] Hoàn thành nhiệm vụ, giỏ thức ăn hiếm: {Sim.Data.home.rareFood}");
+            if (e.Type == SimEventType.ItemBought) home.OnItemBought(e.Tag);
             if (e.Type == SimEventType.BallKicked || e.Type == SimEventType.QuestCompleted || e.Type == SimEventType.PinwheelSpun
                 || e.Type == SimEventType.MillSpun) home.OnSimEvent(e);
             if (e.Pet != null && petViews.TryGetValue(e.Pet.id, out var view))
@@ -365,8 +383,13 @@ namespace TaskbarMonster
                 case TrayCommand.DebugSpeed1: SetSpeed(1f); break;
                 case TrayCommand.DebugSpeed60: SetSpeed(60f); break;
                 case TrayCommand.DebugSpeed600: SetSpeed(600f); break;
+                case TrayCommand.DebugAddCoins:
+                    Sim.Data.home.coins += 100;
+                    Debug.Log("[Debug] +100 xu");
+                    break;
                 case TrayCommand.DebugAddRareFood:
                     Sim.Data.home.rareFood += 3;
+                    if (!Sim.Owns(ShopIds.Basket)) Sim.Data.home.owned.Add(ShopIds.Basket);
                     Debug.Log("[Debug] +3 thức ăn hiếm");
                     break;
                 case TrayCommand.DebugRerollQuests:

@@ -183,6 +183,8 @@ namespace TaskbarMonster.View
             // Đồ chơi cất trong khay thì không hiện trên sân
             SetShown(ball, !home.ballStored);
             SetShown(pinwheel, !home.pinwheelStored);
+            SetShown(bed, sim.Owns(HomeItem.Bed));       // đồ chưa mua ở Cửa hàng thì chưa có trong nhà
+            SetShown(basket, sim.Owns(HomeItem.Basket));
             SetShown(mill, !home.millStored);
 
             // Thú (order -10) đã nhận cú bấm nếu nó đứng đè lên đồ đạc.
@@ -366,7 +368,7 @@ namespace TaskbarMonster.View
         /// <summary>Bấm vào giỏ còn quả: cầm một quả lên (giỏ rỗng thì để TryGrab kéo giỏ).</summary>
         bool TryTakeBerry(Vector2 m)
         {
-            if (berryState != BerryState.None || sim.Data.home.rareFood <= 0) return false;
+            if (berryState != BerryState.None || sim.Data.home.rareFood <= 0 || !basket.Sr.enabled) return false;
             if (basket.Dragged || basket.Falling || !Contains(basket.Sr, m, 3f)) return false;
             // Bấm vào quai (phía trên thân giỏ) là dời giỏ, để TryGrab xử lý
             float bodyTop = basket.Sr.bounds.min.y + PixelSprites.BasketBodyHeight * PixelGrid.Scale;
@@ -428,7 +430,7 @@ namespace TaskbarMonster.View
         /// <summary>Rê chuột lên giỏ: hiện số quả đang có.</summary>
         void UpdateBasketLabel(Vector2 m, float s)
         {
-            bool show = berryState == BerryState.None && !basket.Dragged && Contains(basket.Sr, m, 3f);
+            bool show = berryState == BerryState.None && basket.Sr.enabled && !basket.Dragged && Contains(basket.Sr, m, 3f);
             basketLabelBg.enabled = basketLabelText.enabled = show;
             if (!show) return;
             string label = $"Thức ăn hiếm: {sim.Data.home.rareFood}";
@@ -452,6 +454,34 @@ namespace TaskbarMonster.View
             var fx = new CleanFx { Base = new Vector2(item.Pos.x, item.Pos.y + 2f * s), T = HopTime + ShrinkTime };
             SpawnPoof(fx, s);
             cleanFx.Add(fx);
+        }
+
+        /// <summary>Đồ vừa mua ở Cửa hàng: rơi từ trên xuống chỗ đã chọn (quả hiếm thì giỏ nảy lên).</summary>
+        public void OnItemBought(string id)
+        {
+            Item item = id switch
+            {
+                ShopIds.Ball => ball,
+                ShopIds.Pinwheel => pinwheel,
+                ShopIds.Bed => bed,
+                ShopIds.Mill => mill,
+                _ => basket
+            };
+            if (id == ShopIds.RareFood && basket.Sr.enabled)
+            {
+                Celebrate(basket); // đã có giỏ: chỉ nảy lên báo có thêm quả
+                return;
+            }
+            var home = sim.Data.home;
+            float x = id == ShopIds.Ball ? home.ballX : id == ShopIds.Pinwheel ? home.pinwheelX
+                    : id == ShopIds.Bed ? home.bedX : id == ShopIds.Mill ? home.millX : home.basketX;
+            item.Sr.enabled = true; // bật trước để SetShown không coi là vừa hiện (sẽ huỷ cú rơi)
+            item.Dragged = false;
+            item.Falling = true;
+            item.Vy = 0f;
+            float height = item.Sr.sprite != null ? item.Sr.sprite.rect.height * PixelGrid.Scale : 0f;
+            item.Pos = new Vector2(PixelGrid.ToScreen(x), Mathf.Max(GroundView.FloorScreenY, WindowService.BaseHeight - height));
+            FramePacer.RequestActive();
         }
 
         /// <summary>Tiến hoá Alpha: khói và tia lấp lánh toả ra quanh con thú (điểm gốc = chân thú, pixel màn hình).</summary>
@@ -513,7 +543,6 @@ namespace TaskbarMonster.View
         public void OnSimEvent(SimEvent e)
         {
             if (e.Type == SimEventType.BallKicked) ball.HopT = HopSeconds;
-            if (e.Type == SimEventType.QuestCompleted) Celebrate(basket);
             if (e.Type == SimEventType.PinwheelSpun) pinwheel.Squash = 0.1f;
             if (e.Type == SimEventType.MillSpun) mill.Squash = 0.06f;
         }
